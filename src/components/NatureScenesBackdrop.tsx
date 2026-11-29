@@ -474,21 +474,23 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       baseY: number,
       amp: number,
       seedShift: number,
-      fillCss: string
+      fillCss: string,
+      xStart = -width * 0.85,
+      xEnd = width * 1.85
     ) => {
       ctx.fillStyle = fillCss;
       ctx.beginPath();
-      ctx.moveTo(0, height);
-      ctx.lineTo(0, baseY);
+      ctx.moveTo(xStart, height);
+      ctx.lineTo(xStart, baseY);
       const step = Math.max(10, Math.floor(width / 64));
-      for (let x = 0; x <= width + step; x += step) {
+      for (let x = xStart; x <= xEnd + step; x += step) {
         const crown =
           Math.sin(x * 0.012 + seedShift) * amp * 0.44 +
           Math.sin(x * 0.031 + seedShift * 2.1) * amp * 0.32 +
           Math.sin(x * 0.072 + seedShift * 4.3) * amp * 0.18;
         ctx.lineTo(x, baseY - Math.abs(crown));
       }
-      ctx.lineTo(width, height);
+      ctx.lineTo(xEnd + step, height);
       ctx.closePath();
       ctx.fill();
     };
@@ -543,6 +545,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
     const renderFireflies = (sky: AtmosphericSkyContext, dt: number, minYRatio = 0.56, maxYRatio = 0.92) => {
       if (sky.nightVis < 0.25 || sky.rainWeight > 0.55) return;
       const vis = sky.nightVis * (1 - sky.rainWeight * 0.85);
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const wrapW = width * 1.8;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (const ff of fireflies) {
@@ -553,7 +557,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           if (ff.yFrac > maxYRatio || ff.yFrac < minYRatio) ff.vy *= -1;
         }
         const pulse = 0.22 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(tSec * 2.4 + ff.phase), 2);
-        const fx = ff.xFrac * width;
+        const fx = ((((ff.xFrac * width + midShift) % wrapW) + wrapW) % wrapW) - width * 0.4;
         const fy = ff.yFrac * height;
         const g = ctx.createRadialGradient(fx, fy, 0.3, fx, fy, ff.size * 3.6);
         g.addColorStop(0, `rgba(217, 249, 157, ${(0.38 * pulse * vis).toFixed(3)})`);
@@ -796,7 +800,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       pack: sprigPack,
     });
 
-    /** Shared flowing river surface ripples + drifting water hyacinths (কচুরিপানা) */
+    /** Shared flowing river surface ripples + drifting water hyacinths (কচুরিপানা) spanning 360° */
     const drawAnimatedWaterSurface = (
       topY: number,
       botY: number,
@@ -805,14 +809,16 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       withHyacinth = false
     ) => {
       const spanY = Math.max(20, botY - topY);
+      const wrapSpan = Math.max(480, width * 2.7);
+      const startOff = -width * 0.85;
       ctx.save();
       ctx.lineWidth = 1.25;
-      const rows = 28;
+      const rows = 46;
       for (let r = 0; r < rows; r++) {
         const f = r / rows;
         const ry = topY + 6 + f * (spanY - 12);
-        const rx =
-          ((r * 163 + tSec * (20 + f * 22 + sky.windFactor * 24) * sky.windSign) % (width + 180)) - 90;
+        const rawX = r * 197 + tSec * (20 + f * 22 + sky.windFactor * 24) * sky.windSign;
+        const rx = (((rawX % wrapSpan) + wrapSpan) % wrapSpan) + startOff;
         const rw = 26 + f * 36 + (r % 3) * 12;
         const waveY = Math.sin(tSec * 2.4 + r * 0.9) * (1.2 + f * 2.0);
         ctx.strokeStyle = `rgba(226, 242, 255, ${(0.09 + amb * 0.16 + f * 0.06).toFixed(2)})`;
@@ -825,8 +831,9 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       if (withHyacinth) {
         const leafCol = rgbCss(lerpRgb([10, 22, 14], [38, 86, 36], amb));
         const bloomCol = 'rgba(192, 132, 252, 0.85)';
-        for (let h = 0; h < 6; h++) {
-          const hx = ((h * 217 + tSec * 7 * sky.windSign) % (width + 120)) - 60;
+        for (let h = 0; h < 14; h++) {
+          const rawHx = h * 239 + tSec * 7 * sky.windSign;
+          const hx = (((rawHx % wrapSpan) + wrapSpan) % wrapSpan) + startOff;
           const hy = topY + spanY * (0.28 + (h % 3) * 0.22) + Math.sin(tSec * 1.6 + h) * 2.5;
           ctx.fillStyle = leafCol;
           ctx.beginPath();
@@ -1087,21 +1094,23 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       seedSalt: number
     ) => {
       const common = treeCommon(sky, pheno);
-      // Far organic rolling treeline behind solid horizon earth ridge
-      const farShift = (tSec * (scrollSpeedPx * 0.16)) % 360;
+      const camFar = -sky.camPanNorm * width * 0.22;
+      const camMid = -sky.camPanNorm * width * 0.36;
+      // Far organic rolling treeline behind solid horizon earth ridge (with subtle 3D camera parallax)
+      const farShift = tSec * (scrollSpeedPx * 0.16) - camFar;
       ctx.fillStyle = rgbCss(lerpRgb([12, 22, 18], [40, 74, 48], amb * 0.85));
       ctx.beginPath();
-      ctx.moveTo(0, horizonY + 8);
-      for (let x = -40; x <= width + 60; x += 26) {
+      ctx.moveTo(-width * 0.25, horizonY + 8);
+      for (let x = -width * 0.25; x <= width * 1.25; x += 26) {
         const yOff = Math.sin((x + farShift + seedSalt) * 0.022) * 19 + Math.cos((x + farShift) * 0.055) * 10;
         ctx.lineTo(x, horizonY - Math.abs(yOff));
       }
-      ctx.lineTo(width, horizonY + 8);
+      ctx.lineTo(width * 1.25, horizonY + 8);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = rgbCss(lerpRgb([14, 22, 14], [48, 76, 36], amb));
-      ctx.fillRect(0, horizonY - 2, width, 10);
+      ctx.fillRect(-width * 0.25, horizonY - 2, width * 1.5, 10);
 
       // Select authentic crop plot rotation for the active Bengali month (includes স্ট্রবেরি ও মরিচ/সবজি ক্ষেত!)
       const seasonalCrops: CountrysideCropKind[] =
@@ -1121,12 +1130,14 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       ctx.clip();
 
       const patchSpan = 420;
-      const scroll = tSec * (scrollSpeedPx * 0.56);
+      const scroll = tSec * (scrollSpeedPx * 0.56) - camMid;
+      const scrollMod = ((scroll % patchSpan) + patchSpan) % patchSpan;
+      const baseWorldIdx = Math.floor(scroll / patchSpan);
       const fieldH = Math.max(40, groundBotY - horizonY);
 
       for (let pi = -1; pi <= Math.ceil(width / patchSpan) + 2; pi++) {
-        const worldIdx = Math.floor(scroll / patchSpan) + pi;
-        const px = pi * patchSpan - (scroll % patchSpan);
+        const worldIdx = baseWorldIdx + pi;
+        const px = pi * patchSpan - scrollMod;
         const plotIdx = (((worldIdx * 3 + Math.floor(seedSalt)) % seasonalCrops.length) + seasonalCrops.length) % seasonalCrops.length;
         const kind = seasonalCrops[plotIdx];
 
@@ -1702,9 +1713,20 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const isEvening = sky.twilight > 0.14 || (sky.dayWeight >= 0.12 && sky.dayWeight <= 0.62);
       const isSleepNight = sky.dayWeight < 0.12 && sky.twilight <= 0.14;
       const common = treeCommon(sky, pheno);
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const fgShift = -sky.camPanNorm * width * 1.12;
+      const midCommon = { ...common, orbX: sky.orbX - midShift };
+      const fgCommon = { ...common, orbX: sky.orbX - fgShift };
 
+      ctx.save();
+      ctx.translate(farShift, 0);
       drawHorizonTreeline(horY, 26, 1.4, rgbCss(lerpRgb([12, 22, 22], [46, 76, 62], amb * 0.85)));
       drawHorizonTreeline(horY + 14, 20, 4.1, rgbCss(lerpRgb([10, 20, 16], [34, 68, 38], amb * 0.92)));
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(midShift, 0);
 
       // Authentic Monthly Agricultural Horizon Field (ধানের শীষ, ফসল কাটা, গম/সরিষা/ভুট্টা/জলমগ্ন চারা)!
       const isFloodedVillagePaddy = pheno.paddyStage === 'seedling' && pheno.mustardWeight < 0.25;
@@ -1728,15 +1750,16 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       gGrad.addColorStop(0.42, rgbCss(lerpRgb([10, 20, 12], [42, 84, 34], amb)));
       gGrad.addColorStop(1, rgbCss(lerpRgb([8, 14, 10], [26, 52, 22], amb)));
       ctx.fillStyle = gGrad;
-      ctx.fillRect(0, horY + 10, width, height - horY);
+      ctx.fillRect(-width * 0.85, horY + 10, width * 2.7, height - horY);
 
-      // Detailed botanical seasonal crop rows across village backdrop meadow (with live harvest!)
-      const cropCount = Math.min(125, Math.floor(width / 8.5));
+      // Detailed botanical seasonal crop rows across full 360° village meadow (with live harvest!)
+      const cropSpanW = width * 2.6;
+      const cropCount = Math.min(260, Math.floor(cropSpanW / 9.5));
       ctx.lineWidth = 1.4;
       for (let i = 0; i < cropCount; i++) {
-        const cx = (i + 0.5) * (width / cropCount);
+        const cx = -width * 0.8 + (i + 0.5) * (cropSpanW / cropCount);
         const cy = horY + 28 + (i % 4) * 7;
-        const w = sampleLocalWind(cx, width, tSec, sky.windFactor, sky.windSign, 1.3, i);
+        const w = sampleLocalWind(cx + midShift, width, tSec, sky.windFactor, sky.windSign, 1.3, i);
         const isCutSpot = isVillageHarvest && cx > width * 0.52 && cx < width * 0.65;
 
         if (isCutSpot || (pheno.paddyStage === 'stubble' && !isVillageMustard)) {
@@ -1799,12 +1822,16 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
             ? 'lychee'
             : 'jamun';
 
-      // Draw background grove & bamboo strictly BEFORE neighbor homestead (`height * 0.62`) so no tree ever draws on top of the house!
+      // Draw background grove, slimmed bamboo & 360° wing trees keeping East/West sunrise & sunset corridors wide open!
       const vTreeCap = Math.max(320, width * 0.52);
-      drawBambooClump(ctx, width, width * 0.09, height * 0.595, Math.min(height * 0.34, vTreeCap * 0.90), 9, 3.1, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
-      const vBanyan = drawLeafyBengalTree(ctx, { ...common, baseX: width * 0.92, baseY: height * 0.60, heightPx: Math.min(height * 0.46, vTreeCap), trunkW: 17, seed: 2.3, species: 'banyan', rootVariant: 'buttress' });
-      const vKrishnachura = drawLeafyBengalTree(ctx, { ...common, baseX: width * 0.46, baseY: height * 0.59, heightPx: Math.min(height * 0.40, vTreeCap * 0.86), trunkW: 14, seed: 6.8, species: midVillageSpecies, rootVariant: 'spread_right' });
-      drawLeafyBengalTree(ctx, { ...common, baseX: width * 0.54, baseY: height * 0.585, heightPx: Math.min(height * 0.35, vTreeCap * 0.74), trunkW: 12, seed: 9.4, species: rightOrchardSpecies, rootVariant: 'slender' });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: -width * 0.46, baseY: height * 0.60, heightPx: Math.min(height * 0.36, vTreeCap * 0.85), trunkW: 14, seed: 1.9, species: 'koroi', rootVariant: 'spread_left' });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: -width * 0.34, baseY: height * 0.62, heightPx: Math.min(height * 0.34, vTreeCap * 0.80), trunkW: 13, seed: 4.7, species: rightOrchardSpecies, rootVariant: 'slender' });
+      drawBambooClump(ctx, width, width * 0.09, height * 0.595, Math.min(height * 0.25, vTreeCap * 0.72), 6, 3.1, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      const vBanyan = drawLeafyBengalTree(ctx, { ...midCommon, baseX: width * 0.84, baseY: height * 0.60, heightPx: Math.min(height * 0.38, vTreeCap * 0.90), trunkW: 16, seed: 2.3, species: 'banyan', rootVariant: 'buttress' });
+      const vKrishnachura = drawLeafyBengalTree(ctx, { ...midCommon, baseX: width * 0.46, baseY: height * 0.59, heightPx: Math.min(height * 0.38, vTreeCap * 0.84), trunkW: 14, seed: 6.8, species: midVillageSpecies, rootVariant: 'spread_right' });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: width * 0.54, baseY: height * 0.585, heightPx: Math.min(height * 0.34, vTreeCap * 0.74), trunkW: 12, seed: 9.4, species: rightOrchardSpecies, rootVariant: 'slender' });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: width * 1.36, baseY: height * 0.60, heightPx: Math.min(height * 0.36, vTreeCap * 0.84), trunkW: 14, seed: 11.2, species: midVillageSpecies, rootVariant: 'spread_right' });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: width * 1.48, baseY: height * 0.62, heightPx: Math.min(height * 0.34, vTreeCap * 0.78), trunkW: 13, seed: 13.7, species: 'mango', rootVariant: 'slender' });
 
       // Neighbor distant homestead on right back cleanly in front of back trees
       draw3DBengaliHomesteadCompound(ctx, width * 0.67, height * 0.62, Math.min(0.68, width / 980 + 0.25), tSec, {
@@ -1828,7 +1855,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         width,
         width * 0.24,
         homeBaseY - 12,
-        Math.min(height * 0.46, vTreeCap * 0.96),
+        Math.min(height * 0.42, vTreeCap * 0.90),
         0.07,
         9,
         1.7,
@@ -1836,7 +1863,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         sky.windFactor,
         sky.windSign,
         tSec,
-        sky.orbX,
+        sky.orbX - midShift,
         sky.orbY,
         rgbCss(lerpRgb([18, 16, 14], [62, 50, 38], amb)),
         sky.sunlightFactor > 0.16 ? rgbCss([220, 178, 112], 0.65) : null,
@@ -1992,26 +2019,26 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       }
 
-      // Earthen footpath
+      // Earthen footpath spanning full 360° horizon
       const pathTopY = height * 0.78;
       const pathCol = lerpRgb([24, 20, 16], [122, 98, 72], amb);
       ctx.fillStyle = rgbCss(pathCol);
       ctx.beginPath();
-      ctx.moveTo(0, pathTopY + 12);
-      ctx.quadraticCurveTo(width * 0.45, pathTopY - 6, width, pathTopY + 18);
-      ctx.lineTo(width, height);
-      ctx.lineTo(0, height);
+      ctx.moveTo(-width * 0.85, pathTopY + 12);
+      ctx.quadraticCurveTo(width * 0.45, pathTopY - 6, width * 1.85, pathTopY + 18);
+      ctx.lineTo(width * 1.85, height);
+      ctx.lineTo(-width * 0.85, height);
       ctx.closePath();
       ctx.fill();
 
-      // Ultra-dense meadow grass carpet along footpath border
+      // Ultra-dense meadow grass carpet along footpath border across full 360°
       drawGrassTuftBand(
         ctx,
         width,
-        0,
-        width,
+        -width * 0.85,
+        width * 1.85,
         (gx) => pathTopY + 9 + Math.sin(gx * 0.008) * 5,
-        Math.min(130, Math.floor(width / 7)),
+        Math.min(300, Math.floor((width * 2.7) / 7)),
         7,
         15,
         2.9,
@@ -2070,7 +2097,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
             fogWeight: sky.fogWeight,
             action: pedAction,
             idleSec: tSec,
-            shadowShiftX: (width * 0.5 - sky.orbX) / width,
+            shadowShiftX: (width * 0.5 - (sky.orbX - midShift)) / width,
           });
         }
       }
@@ -2161,15 +2188,20 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
-      const mangoH = Math.min(height * 0.54, 360);
+      ctx.restore();
+
+      // Foreground 3D Parallax Trees (keeps [-0.22..+0.02] & [+0.98..+1.22] sunrise/sunset vistas unobstructed!)
+      ctx.save();
+      ctx.translate(fgShift, 0);
+      const mangoH = Math.min(height * 0.44, 320);
       const vNestSheltering = sky.rainWeight > 0.12 || sky.stormWeight > 0.25 || sky.dayWeight < 0.16;
       const vNestFeeding = !vNestSheltering && sky.twilight <= 0.18 && sky.dayWeight >= 0.46 && ((tSec * 0.048) % 1) >= 0.56 && ((tSec * 0.048) % 1) < 0.84;
       const vMango = drawLeafyBengalTree(ctx, {
-        ...common,
-        baseX: width * 0.035,
+        ...fgCommon,
+        baseX: width * 0.105,
         baseY: height * 0.96,
         heightPx: mangoH,
-        trunkW: 22,
+        trunkW: 20,
         seed: 5.5,
         species: 'mango',
         rootVariant: 'spread_left',
@@ -2177,19 +2209,22 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           drawBirdNestWithChicks(ctx, c.x, c.y - 1, 'cup', 1.15, tSec, sky.dayWeight >= 0.16, vNestFeeding, amb, sky.windFactor, sky.windSign);
         },
       });
+      drawLeafyBengalTree(ctx, { ...fgCommon, baseX: -width * 0.42, baseY: height * 0.95, heightPx: Math.min(height * 0.42, 310), trunkW: 19, seed: 3.7, species: 'jackfruit', rootVariant: 'buttress' });
+      drawLeafyBengalTree(ctx, { ...fgCommon, baseX: width * 1.40, baseY: height * 0.95, heightPx: Math.min(height * 0.42, 310), trunkW: 19, seed: 7.9, species: 'jamun', rootVariant: 'spread_right' });
+      ctx.restore();
 
       const vPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean }> = [];
-      if (vKrishnachura.perches[0]) vPerches.push({ ...vKrishnachura.perches[0], species: 'doel', exact: true });
-      if (vBanyan.perches[0]) vPerches.push({ ...vBanyan.perches[0], species: 'sparrow', exact: true });
-      if (vMango.perches[0]) vPerches.push({ ...vMango.perches[0], species: 'doel', exact: true });
+      if (vKrishnachura.perches[0]) vPerches.push({ x: vKrishnachura.perches[0].x + midShift, y: vKrishnachura.perches[0].y, species: 'doel', exact: true });
+      if (vBanyan.perches[0]) vPerches.push({ x: vBanyan.perches[0].x + midShift, y: vBanyan.perches[0].y, species: 'sparrow', exact: true });
+      if (vMango.perches[0]) vPerches.push({ x: vMango.perches[0].x + fgShift, y: vMango.perches[0].y, species: 'doel', exact: true });
 
       const vNests: Array<{ x: number; y: number; species: BirdSpecies; style: 'cup' | 'weaver'; scale?: number; exact?: boolean; skipNestBody?: boolean }> = [];
       if (vMango.forkCrotches[0]) {
-        vNests.push({ x: vMango.forkCrotches[0].x, y: vMango.forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 0.95, exact: true, skipNestBody: true });
+        vNests.push({ x: vMango.forkCrotches[0].x + fgShift, y: vMango.forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 0.95, exact: true, skipNestBody: true });
       }
       if (vPalm.frondTips.length > 0) {
         const wTip = vPalm.frondTips[2 % vPalm.frondTips.length];
-        vNests.push({ x: wTip.x, y: wTip.y, species: 'sparrow', style: 'weaver', scale: 0.9, exact: true });
+        vNests.push({ x: wTip.x + midShift, y: wTip.y, species: 'sparrow', style: 'weaver', scale: 0.9, exact: true });
       }
 
       renderSceneBirds(
@@ -2211,8 +2246,13 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const amb = 0.2 + sky.dayWeight * 0.8 * (1 - sky.fogWeight * 0.22);
       const lightGlow = clamp01((1 - sky.dayWeight) * 1.25 + sky.rainWeight * 0.45 + sky.stormWeight * 0.35);
       const common = treeCommon(sky, pheno);
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const midCommon = { ...common, orbX: sky.orbX - midShift };
 
-      // Far 3D city skyline behind main street — moderate, balanced mid-rise heights & varied modern styles
+      // Far 3D city skyline behind main street — full 360° span with low skyline plaza vistas at East & West sunrise/sunset angles
+      ctx.save();
+      ctx.translate(farShift, 0);
       const farCityPalettes: RGB[] = [
         [78, 102, 128],
         [114, 108, 102],
@@ -2221,17 +2261,25 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         [86, 104, 92],
       ];
       const farCount = Math.max(7, Math.ceil(width / 82));
-      for (let b = 0; b < farCount; b++) {
+      for (let b = -7; b < farCount + 7; b++) {
         const slotW = width / farCount;
-        const wVar = 0.82 + ((b * 7) % 4) * 0.05;
-        const bx = b * slotW + (b % 2 === 0 ? 1 : 3);
+        const wVar = 0.82 + ((Math.abs(b) * 7) % 4) * 0.05;
+        const bx = b * slotW + (Math.abs(b) % 2 === 0 ? 1 : 3);
         const bw = slotW * wVar;
-        const bh = height * (0.115 + ((b * 17 + 3) % 8) * 0.013);
-        const fTint = farCityPalettes[b % farCityPalettes.length];
-        draw3DCityBuilding(ctx, bx, roadTop - 8, bw, bh, 11, b * 5 + 11, amb * 0.85, lightGlow, fTint, lerpRgb(fTint, [24, 30, 42], 0.4));
+        const bMid = bx + bw * 0.5;
+        const inSolarVista = (bMid > -width * 0.18 && bMid < width * 0.04) || (bMid > width * 0.96 && bMid < width * 1.18);
+        const seedIdx = ((b % 8) + 8) % 8;
+        const bh = inSolarVista
+          ? height * (0.048 + (seedIdx % 2) * 0.015)
+          : height * (0.108 + ((Math.abs(b) * 17 + 3) % 8) * 0.011);
+        const fTint = farCityPalettes[((b % farCityPalettes.length) + farCityPalettes.length) % farCityPalettes.length];
+        draw3DCityBuilding(ctx, bx, roadTop - 8, bw, bh, 11, Math.abs(b) * 5 + 11, amb * 0.85, lightGlow, fTint, lerpRgb(fTint, [24, 30, 42], 0.4));
       }
+      ctx.restore();
 
-      // Near 3D Dhaka modern offices, apartments & commercial plazas — varied heights, widths & distinct architectural styles
+      // Near 3D Dhaka modern offices, streets, stalls, planters & lamps in midShift 360° plane
+      ctx.save();
+      ctx.translate(midShift, 0);
       const nearCityPalettes: RGB[] = [
         [124, 114, 102],
         [68, 94, 118],
@@ -2240,21 +2288,24 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         [98, 94, 112],
       ];
       const nearCount = Math.max(5, Math.ceil(width / 124));
-      for (let b = 0; b < nearCount; b++) {
+      for (let b = -5; b < nearCount + 5; b++) {
         const slotW = width / nearCount;
         const bx = b * slotW + 5;
-        const bw = slotW - (14 + ((b * 5) % 3) * 5);
-        const bh = height * (0.095 + ((b * 13 + 5) % 6) * 0.016);
-        const nTint = nearCityPalettes[(b + 2) % nearCityPalettes.length];
-        draw3DCityBuilding(ctx, bx, roadTop - 4, bw, bh, 15, b * 7 + 3, amb, lightGlow, nTint, lerpRgb(nTint, [20, 26, 36], 0.42));
+        const bw = slotW - (14 + ((Math.abs(b) * 5) % 3) * 5);
+        const bMid = bx + bw * 0.5;
+        const inSolarVista = (bMid > -width * 0.18 && bMid < width * 0.04) || (bMid > width * 0.96 && bMid < width * 1.18);
+        const bh = inSolarVista
+          ? height * 0.045
+          : height * (0.090 + ((Math.abs(b) * 13 + 5) % 6) * 0.013);
+        const nTint = nearCityPalettes[(((b + 2) % nearCityPalettes.length) + nearCityPalettes.length) % nearCityPalettes.length];
+        draw3DCityBuilding(ctx, bx, roadTop - 4, bw, bh, 15, Math.abs(b) * 7 + 3, amb, lightGlow, nTint, lerpRgb(nTint, [20, 26, 36], 0.42));
       }
 
-      // Back sidewalk & curb
+      // Back sidewalk & curb spanning 360°
       ctx.fillStyle = rgbCss(lerpRgb([18, 22, 30], [74, 80, 90], amb));
-      ctx.fillRect(0, roadTop - 10, width, 12);
+      ctx.fillRect(-width * 0.85, roadTop - 10, width * 2.7, 12);
 
       // Left Stall: টং চা দোকান; Mid-Right: 3D যাত্রী ছাউনি (Bus Stop Shelter); Right Bay: ঝালমুড়ি গাড়ি!
-      // All sidewalk tree planters are recessed onto back edge (`0.06, 0.47, 0.94` at `roadTop - 3`) so NO walking patron crosses any trunk!
       const cityStallScale = Math.max(0.80, width / 920 + 0.42);
       const teaStallX = width * 0.18;
       const busStopX = width * 0.60;
@@ -2273,8 +2324,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const streetAnchors: ReturnType<typeof drawLeafyBengalTree>[] = [];
       const cityNestSheltering = sky.rainWeight > 0.12 || sky.stormWeight > 0.25 || sky.dayWeight < 0.16;
       const cityNestFeeding = !cityNestSheltering && sky.twilight <= 0.18 && sky.dayWeight >= 0.46 && ((tSec * 0.048) % 1) >= 0.56 && ((tSec * 0.048) % 1) < 0.84;
-      const cityPlanterFracs = [0.06, 0.46, 0.93];
-      for (let t = 0; t < 3; t++) {
+      const cityPlanterFracs = [-0.42, 0.14, 0.48, 0.83, 1.38];
+      for (let t = 0; t < cityPlanterFracs.length; t++) {
         const tx = width * cityPlanterFracs[t];
         const ty = roadTop - 2;
         ctx.fillStyle = rgbCss(lerpRgb([14, 12, 10], [52, 40, 30], amb));
@@ -2287,16 +2338,16 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
 
         streetAnchors.push(
           drawLeafyBengalTree(ctx, {
-            ...common,
+            ...midCommon,
             baseX: tx,
             baseY: ty,
-            heightPx: Math.min(height * 0.37, Math.max(275, width * 0.38)),
-            trunkW: 13,
+            heightPx: Math.min(height * 0.31, Math.max(250, width * 0.34)),
+            trunkW: 12.5,
             seed: 7.2 + t * 2.1,
             species: streetSpecies[t % streetSpecies.length],
             inPlanter: true,
             rootVariant: streetRoots[t % streetRoots.length],
-            renderForkNest: t === 0
+            renderForkNest: t === 1
               ? (c) => {
                   drawBirdNestWithChicks(ctx, c.x, c.y - 1, 'cup', 1.06, tSec, sky.dayWeight >= 0.16, cityNestFeeding, amb, sky.windFactor, sky.windSign);
                 }
@@ -2305,28 +2356,28 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         );
       }
 
-      // Ambiently Illuminated Asphalt Road + readable lane divider & crosswalk at night (ZERO torchlight/flashlight cones!)
+      // Ambiently Illuminated Asphalt Road + readable lane divider & crosswalk at night (spanning 360°)
       const nightRoadBoost = lightGlow * 0.45;
       const roadGrad = ctx.createLinearGradient(0, roadTop, 0, roadBot);
       roadGrad.addColorStop(0, rgbCss(lerpRgb([28, 34, 46], [56, 62, 74], Math.max(amb, nightRoadBoost))));
       roadGrad.addColorStop(0.55, rgbCss(lerpRgb([24, 30, 42], [44, 50, 62], Math.max(amb, nightRoadBoost * 0.9))));
       roadGrad.addColorStop(1, rgbCss(lerpRgb([30, 36, 48], [66, 72, 84], Math.max(amb, nightRoadBoost))));
       ctx.fillStyle = roadGrad;
-      ctx.fillRect(0, roadTop, width, roadBot - roadTop);
+      ctx.fillRect(-width * 0.85, roadTop, width * 2.7, roadBot - roadTop);
 
-      // Soft wide horizontal ambient streetlight wash across entire roadway corridor
+      // Soft wide horizontal ambient streetlight wash across entire 360° roadway corridor
       if (lightGlow > 0.08) {
         const streetWash = ctx.createLinearGradient(0, roadTop - 8, 0, roadBot + 6);
         streetWash.addColorStop(0, `rgba(248, 206, 118, ${(0.07 * lightGlow).toFixed(2)})`);
         streetWash.addColorStop(0.5, `rgba(244, 192, 92, ${(0.12 * lightGlow).toFixed(2)})`);
         streetWash.addColorStop(1, `rgba(240, 182, 82, ${(0.06 * lightGlow).toFixed(2)})`);
         ctx.fillStyle = streetWash;
-        ctx.fillRect(0, roadTop - 8, width, roadBot - roadTop + 14);
+        ctx.fillRect(-width * 0.85, roadTop - 8, width * 2.7, roadBot - roadTop + 14);
       }
 
       const midLaneY = (roadTop + roadBot) * 0.5;
       ctx.fillStyle = `rgba(226, 232, 240, ${(0.44 + amb * 0.30).toFixed(2)})`;
-      for (let lx = 20; lx < width; lx += 56) {
+      for (let lx = -width * 0.85; lx < width * 1.85; lx += 56) {
         ctx.fillRect(lx, midLaneY - 1.5, 30, 3);
       }
 
@@ -2349,8 +2400,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
-      // Realistic Soft Sodium/LED Streetlamps — natural wide spherical halo & broad soft road bounce (NO flashlight beam cones!)
-      const cityLampFracs = width < 640 ? [0.12, 0.37, 0.63, 0.88] : [0.10, 0.30, 0.50, 0.70, 0.90];
+      // Realistic Soft Sodium/LED Streetlamps across 360° boulevard
+      const cityLampFracs = [-0.50, -0.30, -0.10, 0.10, 0.30, 0.50, 0.70, 0.90, 1.10, 1.30, 1.50];
       for (const lp of cityLampFracs) {
         const lx = width * lp;
         const poleTop = roadTop - height * 0.14;
@@ -2660,11 +2711,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       });
 
-      // Wider Foreground Sidewalk + Seamless No-Pop Commuter & Walking Pedestrians
+      // Wider Foreground Sidewalk spanning full 360° + Seamless No-Pop Commuter & Walking Pedestrians
       ctx.fillStyle = rgbCss(lerpRgb([18, 22, 30], [72, 78, 88], amb));
-      ctx.fillRect(0, roadBot, width, height - roadBot);
+      ctx.fillRect(-width * 0.85, roadBot, width * 2.7, height - roadBot);
       ctx.fillStyle = rgbCss(lerpRgb([30, 36, 48], [108, 114, 126], amb));
-      ctx.fillRect(0, roadBot, width, 4);
+      ctx.fillRect(-width * 0.85, roadBot, width * 2.7, 4);
 
       if (lightGlow > 0.08) {
         const swSpan = Math.max(24, height - roadBot);
@@ -2721,8 +2772,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (!prefersReducedMotion) {
           p.xFrac += dt * p.dir * p.speed;
           p.walkPhase += dt * (p.speed * 220);
-          if (p.xFrac > 1.08) p.xFrac = -0.08;
-          if (p.xFrac < -0.08) p.xFrac = 1.08;
+          if (p.xFrac > 1.28) p.xFrac = -0.28;
+          if (p.xFrac < -0.28) p.xFrac = 1.28;
         }
       }
       // Strict front-to-back lane depth sort so closer sidewalk pedestrians ALWAYS cleanly occlude rear pedestrians!
@@ -2749,17 +2800,18 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           fogWeight: sky.fogWeight,
         });
       }
+      ctx.restore();
 
       const cityPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean }> = [
-        { x: width * cityLampFracs[0] + 15, y: roadTop - height * 0.14 + 3, species: 'crow', face: 1, exact: true },
-        { x: width * cityLampFracs[cityLampFracs.length - 1] + 15, y: roadTop - height * 0.14 + 3, species: 'pigeon', face: -1, exact: true },
+        { x: width * cityLampFracs[3] + 15 + midShift, y: roadTop - height * 0.14 + 3, species: 'crow', face: 1, exact: true },
+        { x: width * cityLampFracs[7] + 15 + midShift, y: roadTop - height * 0.14 + 3, species: 'pigeon', face: -1, exact: true },
       ];
-      if (streetAnchors[1]?.perches[0]) cityPerches.push({ ...streetAnchors[1].perches[0], species: 'sparrow', exact: true });
-      if (streetAnchors[2]?.perches[0]) cityPerches.push({ ...streetAnchors[2].perches[0], species: 'crow', exact: true });
+      if (streetAnchors[2]?.perches[0]) cityPerches.push({ x: streetAnchors[2].perches[0].x + midShift, y: streetAnchors[2].perches[0].y, species: 'sparrow', exact: true });
+      if (streetAnchors[3]?.perches[0]) cityPerches.push({ x: streetAnchors[3].perches[0].x + midShift, y: streetAnchors[3].perches[0].y, species: 'crow', exact: true });
 
       const cityNests: Array<{ x: number; y: number; species: BirdSpecies; style: 'cup' | 'weaver'; scale?: number; exact?: boolean; skipNestBody?: boolean }> = [];
-      if (streetAnchors[0]?.forkCrotches[0]) {
-        cityNests.push({ x: streetAnchors[0].forkCrotches[0].x, y: streetAnchors[0].forkCrotches[0].y - 1, species: 'sparrow', style: 'cup', scale: 1.06, exact: true, skipNestBody: true });
+      if (streetAnchors[1]?.forkCrotches[0]) {
+        cityNests.push({ x: streetAnchors[1].forkCrotches[0].x + midShift, y: streetAnchors[1].forkCrotches[0].y - 1, species: 'sparrow', style: 'cup', scale: 1.06, exact: true, skipNestBody: true });
       }
 
       renderSceneBirds(
@@ -2784,17 +2836,27 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const rSubU = (tSec % 140) / 140;
       const fisherResting = rChapter % 2 === 1 && rSubU > 0.45;
 
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const fgShift = -sky.camPanNorm * width * 1.12;
+
+      ctx.save();
+      ctx.translate(farShift, 0);
       drawHorizonTreeline(horY, 18, 2.7, rgbCss(lerpRgb([14, 24, 28], [46, 78, 66], amb * 0.75)));
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(midShift, 0);
 
       const wGrad = ctx.createLinearGradient(0, horY, 0, bankTopY + 14);
       wGrad.addColorStop(0, rgbCss(lerpRgb(sky.horRgb, [28, 66, 94], 0.35)));
       wGrad.addColorStop(0.55, rgbCss(lerpRgb(sky.midRgb, [20, 56, 82], 0.55)));
       wGrad.addColorStop(1, rgbCss(lerpRgb([12, 26, 40], [22, 62, 84], amb)));
       ctx.fillStyle = wGrad;
-      ctx.fillRect(0, horY, width, bankTopY - horY + 16);
+      ctx.fillRect(-width * 0.85, horY, width * 2.7, bankTopY - horY + 16);
 
       drawAnimatedWaterSurface(horY, bankTopY, amb, sky, true);
-      drawWaterShimmer(ctx, sky.orbX, horY, bankTopY, tSec, sky);
+      drawWaterShimmer(ctx, sky.orbX - midShift, horY, bankTopY, tSec, sky);
 
       if (!isNightSleep) {
         const riverDepthLanes: Array<{ bIdx: number; yFrac: number; sc: number; spdMul: number }> = [
@@ -2806,8 +2868,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           if (!prefersReducedMotion) {
             bt.x += dt * bt.dir * (bt.speed * spdMul + sky.windFactor * 5);
             bt.phase += dt * 2.2;
-            if (bt.dir > 0 && bt.x > width + 110) bt.x = -110;
-            if (bt.dir < 0 && bt.x < -110) bt.x = width + 110;
+            if (bt.dir > 0 && bt.x > width * 1.45) bt.x = -width * 0.45;
+            if (bt.dir < 0 && bt.x < -width * 0.45) bt.x = width * 1.45;
           }
           drawRealisticBoat(ctx, {
             type: bt.type,
@@ -2851,8 +2913,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (!prefersReducedMotion) {
           fgBoat.x += dt * fgBoat.dir * (fgBoat.speed * (rChapter % 2 === 0 ? 1.08 : 0.92) + sky.windFactor * 7);
           fgBoat.phase += dt * 2.2;
-          if (fgBoat.dir > 0 && fgBoat.x > width + 110) fgBoat.x = -110;
-          if (fgBoat.dir < 0 && fgBoat.x < -110) fgBoat.x = width + 110;
+          if (fgBoat.dir > 0 && fgBoat.x > width * 1.45) fgBoat.x = -width * 0.45;
+          if (fgBoat.dir < 0 && fgBoat.x < -width * 0.45) fgBoat.x = width * 1.45;
         }
         drawRealisticBoat(ctx, {
           type: fgBoat.type,
@@ -2902,9 +2964,9 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
-      // Open Serene Sandy-Clay Bengal Riverbank (`নদীর বালু-মাটির পাড়`) with a subtle worn sandy footpath & natural grass
+      // Open Serene Sandy-Clay Bengal Riverbank spanning full 360°
       const pathYAt = (px: number) => {
-        const u = clamp01(px / Math.max(1, width));
+        const u = px / Math.max(1, width);
         return bankTopY + 39 - Math.sin(u * Math.PI * 0.92 + 0.18) * 7.5 + Math.sin(u * Math.PI * 2.3) * 2.5;
       };
 
@@ -2916,46 +2978,48 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       bankGrad.addColorStop(1, rgbCss(lerpRgb([10, 14, 10], [38, 56, 28], amb)));
       ctx.fillStyle = bankGrad;
       ctx.beginPath();
-      ctx.moveTo(0, bankTopY + 12);
-      ctx.quadraticCurveTo(width * 0.45, bankTopY - 8, width, bankTopY + 10);
-      ctx.lineTo(width, height);
-      ctx.lineTo(0, height);
+      ctx.moveTo(-width * 0.85, bankTopY + 12);
+      ctx.quadraticCurveTo(width * 0.45, bankTopY - 8, width * 1.85, bankTopY + 10);
+      ctx.lineTo(width * 1.85, height);
+      ctx.lineTo(-width * 0.85, height);
       ctx.closePath();
       ctx.fill();
 
-      // Gentle wet golden-sand water rim + smooth alluvial shoreline curve
+      // Gentle wet golden-sand water rim + smooth alluvial shoreline curve spanning 360°
       ctx.fillStyle = rgbCss(lerpRgb([20, 18, 14], [160, 138, 102], amb), 0.68);
       ctx.beginPath();
-      ctx.moveTo(0, bankTopY + 14);
-      ctx.quadraticCurveTo(width * 0.45, bankTopY - 6, width, bankTopY + 11);
-      ctx.lineTo(width, bankTopY + 23);
-      ctx.quadraticCurveTo(width * 0.45, bankTopY + 7, 0, bankTopY + 25);
+      ctx.moveTo(-width * 0.85, bankTopY + 14);
+      ctx.quadraticCurveTo(width * 0.45, bankTopY - 6, width * 1.85, bankTopY + 11);
+      ctx.lineTo(width * 1.85, bankTopY + 23);
+      ctx.quadraticCurveTo(width * 0.45, bankTopY + 7, -width * 0.85, bankTopY + 25);
       ctx.closePath();
       ctx.fill();
 
-      // Soft mossy-grass patches flanking upper & lower bank around the worn path (irregular organic shapes)
+      // Soft mossy-grass patches flanking upper & lower bank around the worn path (spanning 360°)
       ctx.fillStyle = rgbCss(lerpRgb([14, 24, 14], [64, 96, 42], amb), 0.48);
       ctx.beginPath();
+      ctx.ellipse(-width * 0.42, bankTopY + 46, width * 0.16, 14, 0.04, 0, Math.PI * 2);
       ctx.ellipse(width * 0.13, bankTopY + 29, width * 0.10, 8.5, 0.05, 0, Math.PI * 2);
       ctx.ellipse(width * 0.81, bankTopY + 28, width * 0.13, 9.5, -0.04, 0, Math.PI * 2);
       ctx.ellipse(width * 0.24, bankTopY + 78, width * 0.22, 22, 0.03, 0, Math.PI * 2);
       ctx.ellipse(width * 0.68, bankTopY + 86, width * 0.25, 24, -0.02, 0, Math.PI * 2);
+      ctx.ellipse(width * 1.38, bankTopY + 52, width * 0.18, 16, -0.03, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle, naturally worn sandy-soil footpath (`হালকা পায়ে চলা বালু-মাটির রাস্তা`) winding along the bank
+      // Subtle, naturally worn sandy-soil footpath spanning 360°
       ctx.save();
       const tracePathStrip = (halfW: number) => {
         ctx.beginPath();
-        const segs = 28;
+        const segs = 64;
         for (let s = 0; s <= segs; s++) {
-          const px = (s / segs) * width;
+          const px = lerp(-width * 0.85, width * 1.85, s / segs);
           const wVar = halfW * (0.86 + 0.18 * Math.sin(s * 0.65) + 0.12 * (s / segs));
           const py = pathYAt(px) - wVar;
           if (s === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
         for (let s = segs; s >= 0; s--) {
-          const px = (s / segs) * width;
+          const px = lerp(-width * 0.85, width * 1.85, s / segs);
           const wVar = halfW * (0.86 + 0.18 * Math.sin(s * 0.65) + 0.12 * (s / segs));
           const py = pathYAt(px) + wVar;
           ctx.lineTo(px, py);
@@ -2970,13 +3034,13 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       ctx.fillStyle = rgbCss(lerpRgb([28, 24, 18], [162, 138, 100], amb), 0.44);
       tracePathStrip(7.5);
       ctx.fill();
-      // Subtle center sandy wear + tiny scattered river pebbles along path
+      // Subtle center sandy wear + tiny scattered river pebbles along full 360° path
       ctx.fillStyle = rgbCss(lerpRgb([32, 28, 22], [176, 152, 114], amb), 0.32);
       tracePathStrip(3.8);
       ctx.fill();
       ctx.fillStyle = rgbCss(lerpRgb([20, 18, 14], [116, 98, 72], amb), 0.45);
-      for (let pb = 0; pb < 18; pb++) {
-        const px = width * ((pb * 0.061 + 0.03) % 0.96);
+      for (let pb = 0; pb < 42; pb++) {
+        const px = width * (-0.72 + ((pb * 0.061 + 0.03) % 2.42));
         const py = pathYAt(px) + Math.sin(pb * 3.7) * 5.2;
         ctx.beginPath();
         ctx.ellipse(px, py, 1.5 + (pb % 3) * 0.6, 0.85, (pb % 4) * 0.4, 0, Math.PI * 2);
@@ -3035,17 +3099,24 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       }
 
-      // Taller, thicker & lush Bamboo Clumps (`নদীর পাড়ের ঘন বাঁশঝাড়`) framing outer banks without blocking fishermen or path!
-      drawBambooClump(ctx, width, width * 0.046, bankTopY + 32, height * 0.36, 11, 7.2, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
-      drawBambooClump(ctx, width, width * 0.902, bankTopY + 31, height * 0.37, 11, 2.9, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
-      drawBambooClump(ctx, width, width * 0.948, bankTopY + 34, height * 0.43, 15, 4.6, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      // Slimmed, airy riverside bamboo (`নদীর পাড়ের বাঁশঝাড়`) keeping sunrise & sunset horizon sightlines wide open
+      ctx.restore();
+      ctx.save();
+      ctx.translate(fgShift, 0);
+      drawBambooClump(ctx, width, -width * 0.42, bankTopY + 32, height * 0.28, 7, 1.9, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      drawBambooClump(ctx, width, width * 0.04, bankTopY + 32, height * 0.24, 6, 7.2, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      drawBambooClump(ctx, width, width * 0.865, bankTopY + 31, height * 0.25, 6, 2.9, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      drawBambooClump(ctx, width, width * 1.42, bankTopY + 34, height * 0.29, 7, 4.6, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      ctx.restore();
 
+      ctx.save();
+      ctx.translate(midShift, 0);
       // Continuous calm riverbank stroller & occasional companion rotating across stories & outfits along the sandy footpath
       if (!isNightSleep && sky.dayWeight > 0.26 && sky.stormWeight < 0.38) {
         if (rSubU < 0.86) {
           const fromLeft = rChapter % 2 === 0;
-          const x0 = fromLeft ? -32 : width + 32;
-          const x1 = fromLeft ? width + 32 : -32;
+          const x0 = fromLeft ? -width * 0.35 : width * 1.35;
+          const x1 = fromLeft ? width * 1.35 : -width * 0.35;
           const stopX = width * (fromLeft ? 0.56 : 0.40);
           const evalRivWalker = (u: number) => {
             if (u < 0.30) return { x: lerp(x0, stopX, u / 0.30), act: 'walking' as const, dist: Math.abs(lerp(x0, stopX, u / 0.30) - x0) };
@@ -3106,14 +3177,13 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       }
 
-      // Natural Organic Riverbank Grass (`স্বাভাবিক নদীর ঘাস` — asymmetrical patchy tufts, zero lined-up rows!)
-      // Plus strictly ONE or TWO modest wildflower plants tucked naturally amidst the grass!
+      // Natural Organic Riverbank Grass (`স্বাভাবিক নদীর ঘাস` — asymmetrical patchy tufts across 360°!)
       const grassDarkCol = lerpRgb([14, 34, 14], [32, 74, 24], amb);
       const grassMidCol = lerpRgb([24, 56, 22], [68, 132, 42], amb);
       const grassSunCol = lerpRgb([34, 74, 28], [124, 178, 62], amb);
 
       const drawOrganicGrassPatch = (gx: number, gy: number, blades: number, spreadW: number, hMin: number, hMax: number, seedVal: number) => {
-        const w = sampleLocalWind(gx, width, tSec, sky.windFactor, sky.windSign, 1.0, seedVal);
+        const w = sampleLocalWind(gx + midShift, width, tSec, sky.windFactor, sky.windSign, 1.0, seedVal);
         // Soft creeping turf shadow underneath clump
         ctx.fillStyle = rgbCss(lerpRgb([10, 18, 10], [34, 62, 24], amb), 0.34);
         ctx.beginPath();
@@ -3141,7 +3211,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       };
 
       const drawSingleWildflowerPlant = (fxBase: number, fyBase: number, petalRgb: RGB, seedVal: number, blooms = 2) => {
-        const w = sampleLocalWind(fxBase, width, tSec, sky.windFactor, sky.windSign, 1.15, seedVal);
+        const w = sampleLocalWind(fxBase + midShift, width, tSec, sky.windFactor, sky.windSign, 1.15, seedVal);
         // Small bushy green leaves at plant base
         drawOrganicGrassPatch(fxBase, fyBase + 2, 10, 16, 10, 19, seedVal + 0.9);
         for (let bi = 0; bi < blooms; bi++) {
@@ -3173,8 +3243,10 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       };
 
-      // 1) Irregular natural grass patches along upper bank edges (above footpath, leaving path & fishermen clear)
+      // 1) Irregular natural grass patches along upper bank edges across full 360°
       const upperGrassPatches: Array<{ xf: number; dy: number; n: number; sw: number; h1: number; h2: number; sd: number }> = [
+        { xf: -0.52, dy: 26, n: 14, sw: 26, h1: 10, h2: 19, sd: 0.4 },
+        { xf: -0.36, dy: 24, n: 13, sw: 24, h1: 10, h2: 18, sd: 0.8 },
         { xf: 0.06, dy: 24, n: 14, sw: 26, h1: 10, h2: 19, sd: 1.2 },
         { xf: 0.11, dy: 27, n: 12, sw: 20, h1: 9, h2: 17, sd: 2.7 },
         { xf: 0.22, dy: 25, n: 12, sw: 22, h1: 9, h2: 17, sd: 4.1 },
@@ -3182,14 +3254,16 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         { xf: 0.79, dy: 24, n: 14, sw: 26, h1: 10, h2: 19, sd: 6.8 },
         { xf: 0.88, dy: 26, n: 13, sw: 24, h1: 10, h2: 18, sd: 7.6 },
         { xf: 0.94, dy: 28, n: 14, sw: 22, h1: 11, h2: 19, sd: 8.3 },
+        { xf: 1.34, dy: 25, n: 14, sw: 25, h1: 10, h2: 19, sd: 9.1 },
+        { xf: 1.52, dy: 27, n: 14, sw: 26, h1: 10, h2: 19, sd: 9.8 },
       ];
       upperGrassPatches.forEach((p) => {
         drawOrganicGrassPatch(width * p.xf, bankTopY + p.dy, p.n, p.sw, p.h1, p.h2, p.sd);
       });
 
-      // 2) Organic grassy meadow patches below the sandy footpath (clustered irregularly — NO neat rows, scales to screen width!)
+      // 2) Organic grassy meadow patches below the sandy footpath spanning full 360°
       const maxFgY = Math.max(bankTopY + 76, height - 82);
-      const lowerPatchCount = Math.max(22, Math.min(44, Math.floor(width / 20)));
+      const lowerPatchCount = Math.max(52, Math.min(104, Math.floor((width * 2.7) / 22)));
       for (let pi = 0; pi < lowerPatchCount; pi++) {
         const s1 = Math.sin(pi * 12.9898 + 3.1) * 43758.5453;
         const r1 = s1 - Math.floor(s1);
@@ -3197,7 +3271,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         const r2 = s2 - Math.floor(s2);
         const s3 = Math.sin(pi * 39.425 + 5.3) * 19283.1415;
         const r3 = s3 - Math.floor(s3);
-        const px = width * clamp01((pi + 0.22 + r1 * 0.56) / lowerPatchCount);
+        const px = lerp(-width * 0.82, width * 1.82, (pi + 0.22 + r1 * 0.56) / lowerPatchCount);
         const minLowerY = pathYAt(px) + 17;
         const spanLower = Math.max(24, maxFgY - minLowerY);
         const py = minLowerY + spanLower * (0.10 + r2 * 0.82);
@@ -3208,7 +3282,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         drawOrganicGrassPatch(px, py, nBlades, spreadW, h1, h2, pi * 1.47 + 1.4);
       }
 
-      // 3) Strictly ONLY TWO (2) modest wildflower plants nestled naturally in the grass!
+      // 3) Modest wildflower plants nestled naturally in the grass
       const wf1X = width * 0.19;
       const wf1Y = pathYAt(wf1X) + 18 + Math.max(22, maxFgY - (pathYAt(wf1X) + 18)) * 0.52;
       drawSingleWildflowerPlant(wf1X, wf1Y, [252, 248, 232], 3.4, 2);
@@ -3217,14 +3291,18 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const wf2Y = bankTopY + 25;
       drawSingleWildflowerPlant(wf2X, wf2Y, [250, 212, 74], 7.8, 2);
 
-      // Subtle margin reeds strictly at extreme outer borders (`< 0.07` & `> 0.93`) so central bank stays wide open
+      // Subtle margin reeds placed away from East/West solar horizon vistas & central bank
       const kashBoost = 0.34 + pheno.autumnKashWeight * 0.66;
-      const reedCount = Math.min(48, Math.floor(width / 18));
+      const reedSpanW = width * 2.7;
+      const reedCount = Math.min(110, Math.floor(reedSpanW / 20));
       for (let i = 0; i < reedCount; i++) {
-        const kx = (i + 0.4) * (width / reedCount);
-        if (kx > width * 0.075 && kx < width * 0.925) continue;
+        const kx = -width * 0.85 + (i + 0.4) * (reedSpanW / reedCount);
+        const inLeftBank = kx > width * 0.01 && kx < width * 0.075;
+        const inRightBank = kx > width * 0.89 && kx < width * 0.945;
+        const inOuterWings = kx < -width * 0.28 || kx > width * 1.28;
+        if (!inLeftBank && !inRightBank && !inOuterWings) continue;
         const ky = bankTopY + 12 + (i % 4) * 7;
-        const w = sampleLocalWind(kx, width, tSec, sky.windFactor, sky.windSign, 1.4, i);
+        const w = sampleLocalWind(kx + midShift, width, tSec, sky.windFactor, sky.windSign, 1.4, i);
         const hStem = 24 + (i % 3) * 7;
         const topX = kx + sky.windSign * w.bend * 14 + Math.sin(tSec * 2.2 + i) * (1.0 + sky.windFactor * 2.5);
         const topY = ky - hStem;
@@ -3242,6 +3320,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           ctx.fill();
         }
       }
+      ctx.restore();
 
       // Sky Birds distant & readable high above the river (`আকাশের পাখি নদীর উপর দিয়ে দূর দিয়ে উড়ে যাবে`)
       renderSceneBirds(
@@ -3268,7 +3347,12 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const isEveningCoupleTime = sky.dayWeight > 0.10;
       const isRaining = sky.rainWeight > 0.1;
 
-      // 1) Photographic Bathymetric Ocean Gradient: Sky-Fresnel Horizon -> Deep Pelagic Indigo-Blue -> Sunlit Jade Shelf
+      const common = treeCommon(sky, pheno);
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const fgShift = -sky.camPanNorm * width * 1.12;
+
+      // 1) Photographic Bathymetric Ocean Gradient spanning full viewport behind parallax layers
       const seaGrad = ctx.createLinearGradient(0, horY, 0, surfY);
       seaGrad.addColorStop(0, rgbCss(lerpRgb([14, 22, 38], lerpRgb(sky.horRgb, [56, 102, 146], 0.42), amb)));
       seaGrad.addColorStop(0.18, rgbCss(lerpRgb([8, 20, 42], [16, 54, 98], amb)));
@@ -3278,30 +3362,39 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       ctx.fillStyle = seaGrad;
       ctx.fillRect(0, horY, width, surfY - horY);
 
-      // Soft horizon atmospheric haze blending distant ocean smoothly into sky
+      // Far parallax: atmospheric horizon mist & distant coastal ships across 360° horizon
+      ctx.save();
+      ctx.translate(farShift, 0);
       const horMist = ctx.createLinearGradient(0, horY - 2, 0, horY + 24);
       horMist.addColorStop(0, rgbCss(sky.horRgb, 0.56));
       horMist.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = horMist;
-      ctx.fillRect(0, horY - 2, width, 26);
+      ctx.fillRect(-width * 0.85, horY - 2, width * 2.7, 26);
 
-      // Distant misty coastal fishing trawler silhouette far out near left horizon
-      const trawlerX = width * (0.14 + Math.sin(tSec * 0.015) * 0.04);
-      const trawlerY = horY + 6;
-      ctx.fillStyle = rgbCss(lerpRgb([14, 22, 34], [54, 72, 92], amb), 0.56);
-      ctx.beginPath();
-      ctx.moveTo(trawlerX - 15, trawlerY);
-      ctx.lineTo(trawlerX + 16, trawlerY);
-      ctx.lineTo(trawlerX + 12, trawlerY + 4);
-      ctx.lineTo(trawlerX - 13, trawlerY + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillRect(trawlerX - 5, trawlerY - 5, 7, 5);
-      ctx.fillRect(trawlerX + 4, trawlerY - 9, 1.4, 9);
+      const drawHorizonVessel = (vx: number, vy: number, scaleV: number) => {
+        ctx.fillStyle = rgbCss(lerpRgb([14, 22, 34], [54, 72, 92], amb), 0.56);
+        ctx.beginPath();
+        ctx.moveTo(vx - 15 * scaleV, vy);
+        ctx.lineTo(vx + 16 * scaleV, vy);
+        ctx.lineTo(vx + 12 * scaleV, vy + 4 * scaleV);
+        ctx.lineTo(vx - 13 * scaleV, vy + 4 * scaleV);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillRect(vx - 5 * scaleV, vy - 5 * scaleV, 7 * scaleV, 5 * scaleV);
+        ctx.fillRect(vx + 4 * scaleV, vy - 9 * scaleV, 1.4 * scaleV, 9 * scaleV);
+      };
+      drawHorizonVessel(width * (0.14 + Math.sin(tSec * 0.015) * 0.04), horY + 6, 1.0);
+      drawHorizonVessel(width * (1.24 + Math.cos(tSec * 0.012) * 0.04), horY + 5, 0.88);
+      ctx.restore();
 
-      // Dense perspective-foreshortened ocean capillary chop & calm sunlight Fresnel facet glints
+      // Midground parallax: waves, shimmer, surf, sand, headland, beach life
+      ctx.save();
+      ctx.translate(midShift, 0);
+
+      // Dense perspective-foreshortened ocean capillary chop & calm sunlight Fresnel facet glints across 360°
       ctx.save();
       ctx.lineCap = 'round';
+      const seaOrbX = sky.orbX - midShift;
       for (let fRow = 0; fRow < 46; fRow++) {
         const dFrac = Math.pow(fRow / 45, 1.65);
         const fy = lerp(horY + 2, surfY - 4, dFrac);
@@ -3314,16 +3407,17 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           ? `rgba(4, 20, 36, ${(rowAlph * 1.25).toFixed(3)})`
           : rgbCss(lerpRgb([164, 214, 236], sky.horRgb, 0.32), rowAlph * 0.95);
         ctx.lineWidth = lerp(0.55, 2.2, dFrac);
-        for (let fx = (startX % 74) - 74; fx < width; fx += 64 + (fRow % 3) * 20) {
-          const wL = segLen * (0.58 + ((fx + fRow) % 5) * 0.13);
+        const minFx = -width * 0.85 + ((startX % 74) - 74);
+        for (let fx = minFx; fx < width * 1.85; fx += 64 + (fRow % 3) * 20) {
+          const wL = segLen * (0.58 + (Math.abs(Math.floor(fx) + fRow) % 5) * 0.13);
           ctx.beginPath();
           ctx.moveTo(fx, fy);
           ctx.quadraticCurveTo(fx + wL * 0.5, fy - 1.2 * dFrac, fx + wL, fy + 0.35);
           ctx.stroke();
 
           // Specular sunlight/moonlight diamond glint on wave facets near orbX path
-          const distOrb = Math.abs(fx + wL * 0.5 - sky.orbX) / Math.max(120, width * 0.28);
-          if (!isDarkTrough && distOrb < 1 && ((fRow + Math.floor(fx)) % 4 === 0)) {
+          const distOrb = Math.abs(fx + wL * 0.5 - seaOrbX) / Math.max(120, width * 0.28);
+          if (!isDarkTrough && distOrb < 1 && (Math.abs(fRow + Math.floor(fx)) % 4 === 0)) {
             const glintA = (1 - distOrb) * (0.14 + sky.sunlightFactor * 0.34 + sky.effectiveMoonVis * 0.22);
             ctx.fillStyle = `rgba(255, 250, 228, ${clamp01(glintA).toFixed(2)})`;
             ctx.beginPath();
@@ -3334,7 +3428,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       }
       ctx.restore();
 
-      drawWaterShimmer(ctx, sky.orbX, horY, surfY - 8, tSec, sky);
+      drawWaterShimmer(ctx, seaOrbX, horY, surfY - 8, tSec, sky);
 
       // Multi-frequency calm rolling ocean wave height helper
       const oceanProfile = (x: number, seedW: number, scaleAmp: number) =>
@@ -3343,10 +3437,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           Math.sin(x * 0.032 + tSec * 0.26 + seedW * 3.1) * 0.16) *
         scaleAmp;
 
-      // 2) Serene Rolling Ocean Swells -> Translucent Shoaling Jade-Turquoise Curls -> Gentle Shoreline Surf!
-      // Deep open sea (cycle < 0.68) glides calmly; waves swell lazily and curl softly right near the wet sand corner!
+      // 2) Serene Rolling Ocean Swells -> Translucent Shoaling Jade-Turquoise Curls -> Gentle Shoreline Surf across 360°!
       const swellSpeed = 0.26 + sky.windFactor * 0.16 + sky.stormWeight * 0.22;
       const swellCount = 7;
+      const seaMinX = -width * 0.85;
+      const seaMaxX = width * 1.85;
       for (let wv = 0; wv < swellCount; wv++) {
         const cycle = (tSec * swellSpeed * 0.068 + wv / swellCount) % 1;
         const wy = lerp(horY + 8, surfY + 4, Math.pow(cycle, 1.68));
@@ -3364,11 +3459,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         troughGrad.addColorStop(1, 'rgba(6, 36, 56, 0)');
         ctx.fillStyle = troughGrad;
         ctx.beginPath();
-        ctx.moveTo(0, wy + crestH * 2.2);
-        for (let x = 0; x <= width + 10; x += 10) {
+        ctx.moveTo(seaMinX, wy + crestH * 2.2);
+        for (let x = seaMinX; x <= seaMaxX + 10; x += 12) {
           ctx.lineTo(x, wy + oceanProfile(x, seedW, ampScale));
         }
-        ctx.lineTo(width, wy + crestH * 2.2);
+        ctx.lineTo(seaMaxX, wy + crestH * 2.2);
         ctx.closePath();
         ctx.fill();
 
@@ -3386,11 +3481,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
         ctx.fillStyle = waveFace;
         ctx.beginPath();
-        ctx.moveTo(0, wy + crestH * 1.45);
-        for (let x = 0; x <= width + 10; x += 10) {
+        ctx.moveTo(seaMinX, wy + crestH * 1.45);
+        for (let x = seaMinX; x <= seaMaxX + 10; x += 12) {
           ctx.lineTo(x, wy + oceanProfile(x, seedW, ampScale));
         }
-        ctx.lineTo(width, wy + crestH * 1.45);
+        ctx.lineTo(seaMaxX, wy + crestH * 1.45);
         ctx.closePath();
         ctx.fill();
 
@@ -3400,9 +3495,9 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           : `rgba(238, 253, 255, ${(crestAlpha * (0.40 + amb * 0.36)).toFixed(2)})`;
         ctx.lineWidth = lerp(0.75, 2.5, shoalFactor);
         ctx.beginPath();
-        for (let x = 0; x <= width; x += 10) {
+        for (let x = seaMinX; x <= seaMaxX; x += 12) {
           const py = wy + oceanProfile(x, seedW, ampScale);
-          if (x === 0) ctx.moveTo(x, py);
+          if (x === seaMinX) ctx.moveTo(x, py);
           else ctx.lineTo(x, py);
         }
         ctx.stroke();
@@ -3412,7 +3507,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (cycle > breakThreshold) {
           const breakFrac = (cycle - breakThreshold) / (1 - breakThreshold);
           const surfEnv = Math.sin(Math.min(1, breakFrac * 1.08) * Math.PI * 0.92);
-          for (let x = 6; x < width; x += 12) {
+          for (let x = seaMinX + 6; x < seaMaxX; x += 14) {
             const breakEnergy =
               0.56 +
               0.34 * Math.sin(x * 0.012 + wv * 1.9 - tSec * 0.34) +
@@ -3424,32 +3519,27 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
             const fH = (2.6 + breakFrac * 6.8) * e;
             const fa = clamp01((0.48 + amb * 0.44) * surfEnv * (0.55 + e * 0.45));
 
-            // Soft backlit translucent surf mist veil
             ctx.fillStyle = `rgba(224, 248, 255, ${(fa * 0.22).toFixed(2)})`;
             ctx.beginPath();
             ctx.ellipse(x, py - fH * 0.25, 16 + e * 6, 4.5 + fH * 0.65, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // Thick plunging whitewater curl breaking onto shore edge
             ctx.fillStyle = `rgba(252, 254, 255, ${(fa * 0.86).toFixed(2)})`;
             ctx.beginPath();
             ctx.ellipse(x, py + fH * 0.12, 10.5 + e * 5.5, 1.8 + fH * 0.52, Math.sin(x * 0.03 + wv) * 0.14, 0, Math.PI * 2);
             ctx.fill();
 
-            // Tumbling crest lip spray
             ctx.fillStyle = `rgba(234, 249, 255, ${(fa * 0.64).toFixed(2)})`;
             ctx.beginPath();
             ctx.ellipse(x + Math.sin(x + wv) * 3.0, py - fH * 0.34, 6.8 + e * 3.4, 1.3 + fH * 0.34, -0.1, 0, Math.PI * 2);
             ctx.fill();
 
-            // Aerated shallow surf wash trailing behind broken wave
             ctx.fillStyle = `rgba(202, 242, 250, ${(fa * 0.38).toFixed(2)})`;
             ctx.beginPath();
             ctx.ellipse(x + 2, py + fH * 0.96, 13.0, 2.2 + fH * 0.42, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // Fine sunlit spray droplets off breaking lip
-            if (((x + wv * 13) % 24) < 12) {
+            if ((Math.abs(x + wv * 13) % 24) < 12) {
               ctx.fillStyle = `rgba(255, 255, 255, ${(fa * 0.62).toFixed(2)})`;
               ctx.beginPath();
               ctx.arc(x + sky.windSign * (3 + e * 3), py - fH * 0.88, 0.95 + e * 0.65, 0, Math.PI * 2);
@@ -3469,25 +3559,25 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (dCycle2 < 1.0) drawLeapingDolphin(ctx, width * (dBaseFrac + 0.06 * dFace), horY + (surfY - horY) * 0.48, dCycle2, dFace, 1.12, amb);
       }
 
-      // 3) True Mirror-Wet Foreshore Reflective Sand -> Warm Golden Upper Beach
+      // 3) True Mirror-Wet Foreshore Reflective Sand -> Warm Golden Upper Beach spanning 360°
       const sandGrad = ctx.createLinearGradient(0, surfY, 0, height);
       sandGrad.addColorStop(0, rgbCss(lerpRgb([14, 22, 32], lerpRgb([74, 74, 76], sky.horRgb, 0.36), amb)));
       sandGrad.addColorStop(0.28, rgbCss(lerpRgb([18, 24, 30], lerpRgb([112, 102, 86], sky.horRgb, 0.22), amb)));
       sandGrad.addColorStop(0.56, rgbCss(lerpRgb([28, 26, 26], [168, 144, 110], amb)));
       sandGrad.addColorStop(1, rgbCss(lerpRgb([22, 20, 20], [142, 118, 90], amb)));
       ctx.fillStyle = sandGrad;
-      ctx.fillRect(0, surfY, width, height - surfY);
+      ctx.fillRect(-width * 0.85, surfY, width * 2.7, height - surfY);
 
-      // Glossy sky/sun mirror wash across wet foreshore sand
+      // Glossy sky/sun mirror wash across wet foreshore sand spanning 360°
       const wetH = (height - surfY) * 0.48;
       const wetRef = ctx.createLinearGradient(0, surfY, 0, surfY + wetH);
       wetRef.addColorStop(0, rgbCss(lerpRgb(sky.horRgb, [218, 236, 248], 0.30), 0.48 * amb + 0.14));
       wetRef.addColorStop(0.65, rgbCss(sky.horRgb, 0.16 * amb));
       wetRef.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = wetRef;
-      ctx.fillRect(0, surfY, width, wetH);
+      ctx.fillRect(-width * 0.85, surfY, width * 2.7, wetH);
 
-      // Calm Glassy Tidal Swash Sheets gliding slowly up wet sand with delicate organic filigree seafoam lace edges
+      // Calm Glassy Tidal Swash Sheets gliding slowly up wet sand spanning 360°
       const washWave = 0.5 + 0.5 * Math.sin(tSec * 0.38);
       const washWave2 = 0.5 + 0.5 * Math.sin(tSec * 0.38 - 1.85);
       const washWave3 = 0.5 + 0.5 * Math.sin(tSec * 0.38 - 3.4);
@@ -3503,9 +3593,9 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         swGrad.addColorStop(1, `rgba(250, 253, 255, ${(ws.alpha * 0.84).toFixed(2)})`);
         ctx.fillStyle = swGrad;
         ctx.beginPath();
-        ctx.moveTo(0, surfY);
-        ctx.lineTo(width, surfY);
-        for (let x = width; x >= 0; x -= 10) {
+        ctx.moveTo(seaMinX, surfY);
+        ctx.lineTo(seaMaxX, surfY);
+        for (let x = seaMaxX; x >= seaMinX; x -= 12) {
           const lobe =
             Math.sin(x * 0.0085 + tSec * 0.42 + ws.phase) * 5.8 +
             Math.cos(x * 0.024 - ws.phase) * 3.0 +
@@ -3519,18 +3609,18 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         ctx.strokeStyle = `rgba(255, 255, 255, ${clamp01(ws.alpha * 1.6).toFixed(2)})`;
         ctx.lineWidth = 1.45;
         ctx.beginPath();
-        for (let x = 0; x <= width; x += 10) {
+        for (let x = seaMinX; x <= seaMaxX; x += 12) {
           const lobe =
             Math.sin(x * 0.0085 + tSec * 0.42 + ws.phase) * 5.8 +
             Math.cos(x * 0.024 - ws.phase) * 3.0 +
             Math.sin(x * 0.058 + ws.phase * 1.4) * 1.2;
-          if (x === 0) ctx.moveTo(x, yEdgeBase + lobe);
+          if (x === seaMinX) ctx.moveTo(x, yEdgeBase + lobe);
           else ctx.lineTo(x, yEdgeBase + lobe);
         }
         ctx.stroke();
 
         ctx.fillStyle = `rgba(255, 255, 255, ${clamp01(ws.alpha * 0.95).toFixed(2)})`;
-        for (let bx = 14; bx < width; bx += 36) {
+        for (let bx = -width * 0.82; bx < width * 1.82; bx += 36) {
           const lobe =
             Math.sin(bx * 0.0085 + tSec * 0.42 + ws.phase) * 5.8 +
             Math.cos(bx * 0.024 - ws.phase) * 3.0 +
@@ -3541,18 +3631,18 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       });
 
-      // St. Martin / Cox's Bazar Lighthouse on right headland
-      const lhX = width * 0.87;
+      // St. Martin / Cox's Bazar Lighthouse on right headland (compact so sunset horizon glows clearly beside it)
+      const lhX = width * 0.84;
       const lhBaseY = horY + 14;
       ctx.fillStyle = rgbCss(lerpRgb([14, 16, 22], [58, 56, 54], amb));
       ctx.beginPath();
-      ctx.moveTo(width * 0.74, lhBaseY + 8);
-      ctx.quadraticCurveTo(width * 0.86, lhBaseY - 20, width + 10, lhBaseY + 6);
-      ctx.lineTo(width + 10, lhBaseY + 18);
+      ctx.moveTo(width * 0.72, lhBaseY + 8);
+      ctx.quadraticCurveTo(width * 0.83, lhBaseY - 12, width * 1.02, lhBaseY + 6);
+      ctx.lineTo(width * 1.02, lhBaseY + 16);
       ctx.closePath();
       ctx.fill();
 
-      const lhH = Math.min(height * 0.23, 120);
+      const lhH = Math.min(height * 0.19, 102);
       const lhTopY = lhBaseY - lhH;
       for (let s = 0; s < 4; s++) {
         const sy0 = lerp(lhBaseY - 10, lhTopY, s / 4);
@@ -3707,16 +3797,16 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         );
       }
 
-      // Rich multi-layered coastal beach grass dunes around palm grove & sandy edges
+      // Rich multi-layered coastal beach grass dunes around palm grove & sandy edges across 360°
       const seaGrassDark = lerpRgb([12, 22, 14], [38, 76, 34], amb);
       const seaGrassLit: RGB = [112, 162, 58];
       drawGrassTuftBand(
         ctx,
         width,
-        0,
+        -width * 0.65,
         width * 0.32,
         (gx) => height * 0.918 + Math.sin(gx * 0.018) * 3.0,
-        96,
+        160,
         12,
         25,
         6.1,
@@ -3732,10 +3822,10 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       drawGrassTuftBand(
         ctx,
         width,
-        0,
+        -width * 0.65,
         width * 0.28,
         (gx) => height * 0.962 + Math.cos(gx * 0.022) * 2.5,
-        84,
+        140,
         11,
         23,
         8.4,
@@ -3752,9 +3842,9 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         ctx,
         width,
         width * 0.88,
-        width,
+        width * 1.65,
         () => height * 0.935,
-        32,
+        96,
         10,
         19,
         11.2,
@@ -3897,20 +3987,24 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           idleSec: tSec,
         });
       }
+      ctx.restore();
 
-      // Larger Heroic Foreground Left Coconut Palms (`y = height * 0.93`) framing coast cleanly!
+      // Foreground 3D Parallax Coconut Palms framing coast & 360° wings while keeping sunrise/sunset corridors open
+      ctx.save();
+      ctx.translate(fgShift, 0);
       let mainSeaPalm: ReturnType<typeof drawArticulatedPalm> | null = null;
       [
-        { xFrac: 0.06, h: 0.62, lean: 0.18, seed: 4.2, fronds: 11 },
-        { xFrac: 0.135, h: 0.50, lean: 0.09, seed: 7.6, fronds: 10 },
-        { xFrac: 0.018, h: 0.42, lean: -0.04, seed: 9.1, fronds: 9 },
+        { xFrac: -0.36, h: 0.50, lean: -0.06, seed: 2.1, fronds: 10 },
+        { xFrac: 0.055, h: 0.58, lean: 0.17, seed: 4.2, fronds: 11 },
+        { xFrac: 0.135, h: 0.48, lean: 0.09, seed: 7.6, fronds: 10 },
+        { xFrac: 1.38, h: 0.52, lean: -0.14, seed: 9.1, fronds: 10 },
       ].forEach((pm, pIdx) => {
         const pAnchors = drawArticulatedPalm(
           ctx,
           width,
           width * pm.xFrac,
           height * 0.93,
-          Math.min(height * pm.h, 430),
+          Math.min(height * pm.h, 405),
           pm.lean,
           pm.fronds,
           pm.seed,
@@ -3918,7 +4012,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           sky.windFactor,
           sky.windSign,
           tSec,
-          sky.orbX,
+          sky.orbX - fgShift,
           sky.orbY,
           rgbCss(lerpRgb([16, 14, 14], [62, 50, 40], amb)),
           sky.sunlightFactor > 0.16 ? rgbCss([220, 178, 112], 0.58) : null,
@@ -3926,18 +4020,19 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           rgbCss([128, 178, 76], 0.85),
           sky.sunlightFactor
         );
-        if (pIdx === 0) mainSeaPalm = pAnchors;
+        if (pIdx === 1) mainSeaPalm = pAnchors;
       });
+      ctx.restore();
 
       const seaPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean }> = [
-        { x: lhX, y: lhTopY - 11, species: 'gull', face: -1, exact: true },
+        { x: lhX + midShift, y: lhTopY - 11, species: 'gull', face: -1, exact: true },
       ];
       const seaNests: Array<{ x: number; y: number; species: BirdSpecies; style: 'cup' | 'weaver'; scale?: number; exact?: boolean }> = [];
       if (mainSeaPalm) {
         const pMid = (mainSeaPalm as { frondMids: Array<{ x: number; y: number }>; frondTips: Array<{ x: number; y: number }> }).frondMids[0];
         const pTip = (mainSeaPalm as { frondMids: Array<{ x: number; y: number }>; frondTips: Array<{ x: number; y: number }> }).frondTips[1];
-        if (pMid) seaPerches.push({ x: pMid.x, y: pMid.y, species: 'eagle', face: 1, exact: true });
-        if (pTip) seaNests.push({ x: pTip.x, y: pTip.y, species: 'sparrow', style: 'weaver', scale: 1.12, exact: true });
+        if (pMid) seaPerches.push({ x: pMid.x + fgShift, y: pMid.y, species: 'eagle', face: 1, exact: true });
+        if (pTip) seaNests.push({ x: pTip.x + fgShift, y: pTip.y, species: 'sparrow', style: 'weaver', scale: 1.12, exact: true });
       }
 
       renderSceneBirds(
@@ -3956,12 +4051,19 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const amb = 0.2 + sky.dayWeight * 0.8;
       const lightGlow = clamp01((1 - sky.dayWeight) * 1.2 + sky.rainWeight * 0.25);
       const common = treeCommon(sky, pheno);
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const fgShift = -sky.camPanNorm * width * 1.12;
+      const midCommon = { ...common, orbX: sky.orbX - midShift };
+      const fgCommon = { ...common, orbX: sky.orbX - fgShift };
 
-      // Compute responsive cover placement keeping live animated sky open above ridges & waterfall gorge framed closer and monumental
-      const drawH = Math.max(height * 0.84, width / 1.7778);
+      ctx.save();
+      ctx.translate(midShift, 0);
+
+      // Compute responsive cover placement keeping sky open for sunrise/sunset above ridges & framing waterfall gorge
+      const drawH = Math.max(height * 0.78, width / 1.7778);
       const drawW = drawH * 1.7778;
       const drawX = Math.max(width - drawW, Math.min(0, width * 0.34 - drawW * 0.315));
-      const drawY = height - drawH;
+      const drawY = height - drawH * 0.94;
 
       const mapX = (u: number) => drawX + u * drawW;
       const mapY = (v: number) => drawY + v * drawH;
@@ -3997,13 +4099,24 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
         sourceTerrain = mountainTerrainTinted;
       }
+      // Seamless mirrored left & right mountain extensions for continuous 360° camera rotation
+      ctx.save();
+      ctx.translate(drawX, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(sourceTerrain, 0, drawY, drawW, drawH);
+      ctx.restore();
       ctx.drawImage(sourceTerrain, drawX, drawY, drawW, drawH);
+      ctx.save();
+      ctx.translate(drawX + drawW * 2, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(sourceTerrain, 0, drawY, drawW, drawH);
+      ctx.restore();
 
-      // Soft billowing valley mist drifting slowly between distant alpine range & mid massif
+      // Soft billowing valley mist drifting slowly between distant alpine range & mid massif across 360°
       const mistBaseY = mapY(0.415);
       const mistAlpha = (0.16 + sky.fogWeight * 0.28 + sky.rainWeight * 0.14) * (0.45 + amb * 0.55);
       const mShift = ((tSec * 9 * sky.windSign) % (width + 420)) - 210;
-      for (let m = -1; m <= 2; m++) {
+      for (let m = -2; m <= 3; m++) {
         const mx = mShift + m * (width * 0.52);
         const mg = ctx.createRadialGradient(mx, mistBaseY, 8, mx, mistBaseY, width * 0.36);
         mg.addColorStop(0, `rgba(228, 238, 248, ${mistAlpha.toFixed(2)})`);
@@ -4070,15 +4183,15 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
 
       // Mid-Slope Terraced Mountain Trees & Bamboo anchored naturally on forested slopes (clear of central basalt gorge)
       const mtScaleCap = Math.max(330, width * 0.50);
-      const midTreeBaseH = Math.min(height * 0.245, mtScaleCap * 0.68);
-      drawLeafyBengalTree(ctx, { ...common, baseX: mapX(0.055), baseY: mapY(0.535), heightPx: midTreeBaseH * 0.94, trunkW: 9.5, seed: 2.1, species: 'koroi', rootVariant: 'slender', alpha: 0.92 });
-      drawLeafyBengalTree(ctx, { ...common, baseX: mapX(0.145), baseY: mapY(0.495), heightPx: midTreeBaseH * 0.90, trunkW: 9, seed: 4.9, species: 'jackfruit', rootVariant: 'spread_left', alpha: 0.94 });
-      drawBambooClump(ctx, width, mapX(0.205), mapY(0.525), midTreeBaseH * 0.95, 8, 5.4, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      const midTreeBaseH = Math.min(height * 0.23, mtScaleCap * 0.64);
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: mapX(0.055), baseY: mapY(0.535), heightPx: midTreeBaseH * 0.94, trunkW: 9.5, seed: 2.1, species: 'koroi', rootVariant: 'slender', alpha: 0.92 });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: mapX(0.145), baseY: mapY(0.495), heightPx: midTreeBaseH * 0.90, trunkW: 9, seed: 4.9, species: 'jackfruit', rootVariant: 'spread_left', alpha: 0.94 });
+      drawBambooClump(ctx, width, mapX(0.205), mapY(0.525), midTreeBaseH * 0.92, 7, 5.4, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
 
-      drawLeafyBengalTree(ctx, { ...common, baseX: mapX(0.505), baseY: mapY(0.585), heightPx: midTreeBaseH * 0.98, trunkW: 10, seed: 7.3, species: pheno.season === 'basanta' ? 'shimul' : 'mango', rootVariant: 'spread_right', alpha: 0.94 });
-      drawLeafyBengalTree(ctx, { ...common, baseX: mapX(0.635), baseY: mapY(0.635), heightPx: midTreeBaseH * 1.08, trunkW: 11, seed: 10.2, species: 'koroi', rootVariant: 'buttress', alpha: 0.96 });
-      drawLeafyBengalTree(ctx, { ...common, baseX: mapX(0.76), baseY: mapY(0.665), heightPx: midTreeBaseH * 1.12, trunkW: 11.5, seed: 12.6, species: pheno.season === 'barsha' ? 'kadamba' : 'jamun', rootVariant: 'spread_left', alpha: 0.97 });
-      drawBambooClump(ctx, width, mapX(0.865), mapY(0.695), midTreeBaseH * 1.15, 11, 8.7, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: mapX(0.505), baseY: mapY(0.585), heightPx: midTreeBaseH * 0.98, trunkW: 10, seed: 7.3, species: pheno.season === 'basanta' ? 'shimul' : 'mango', rootVariant: 'spread_right', alpha: 0.94 });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: mapX(0.635), baseY: mapY(0.635), heightPx: midTreeBaseH * 1.08, trunkW: 11, seed: 10.2, species: 'koroi', rootVariant: 'buttress', alpha: 0.96 });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: mapX(0.76), baseY: mapY(0.665), heightPx: midTreeBaseH * 1.12, trunkW: 11.5, seed: 12.6, species: pheno.season === 'barsha' ? 'kadamba' : 'jamun', rootVariant: 'spread_left', alpha: 0.97 });
+      drawBambooClump(ctx, width, mapX(0.865), mapY(0.695), midTreeBaseH * 1.05, 8, 8.7, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
 
       // 100% Procedural Photorealistic Multi-Tier Basalt Gorge Waterfall (`পাহাড়ি ঝরনা`)
       // Coordinates aligned directly to Layer 2 spillway notch (`yn ~ 0.422`) & deep gorge wall (`0.42..0.77`)
@@ -4473,7 +4586,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       }
 
       // Shimmering water highlights across deep turquoise rocky pool & winding outflow stream
-      drawWaterShimmer(ctx, sky.orbX, mapY(0.76), mapY(0.89), tSec, sky);
+      drawWaterShimmer(ctx, sky.orbX - midShift, mapY(0.76), mapY(0.89), tSec, sky);
 
       // Craggy mossy wet basalt river boulders framing the plunge pool shore (zero cartoon ovals!)
       drawCraggyRock(mapX(0.246), mapY(0.794), drawW * 0.021, drawH * 0.021, 1.9, true);
@@ -4493,23 +4606,26 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           ctx.fillRect(hut.cx + 2.5, hut.cy - 2, 2.6, 2.4);
         });
       }
+      ctx.restore();
 
-      // Feathered foreground meadow strip along bottom (keeps turquoise plunge pool open & crisp!)
+      // Foreground 3D Parallax Highland Meadow, Wildlife & Showcase Trees across 360°
+      ctx.save();
+      ctx.translate(fgShift, 0);
       const fgY = height * 0.875;
       const fgGrad = ctx.createLinearGradient(0, fgY - 22, 0, height);
       fgGrad.addColorStop(0, rgbCss(lerpRgb([10, 18, 14], [34, 62, 28], amb), 0));
       fgGrad.addColorStop(0.35, rgbCss(lerpRgb([10, 18, 14], [34, 62, 28], amb), 0.78));
       fgGrad.addColorStop(1, rgbCss(lerpRgb([6, 12, 10], [20, 42, 18], amb), 0.98));
       ctx.fillStyle = fgGrad;
-      ctx.fillRect(0, fgY - 22, width, height - (fgY - 22));
+      ctx.fillRect(-width * 0.85, fgY - 22, width * 2.7, height - (fgY - 22));
 
       drawGrassTuftBand(
         ctx,
         width,
-        0,
-        width,
+        -width * 0.85,
+        width * 1.85,
         (gx) => fgY + 6 + Math.sin(gx * 0.006) * 8,
-        Math.min(135, Math.floor(width / 7.2)),
+        Math.min(310, Math.floor((width * 2.7) / 7.2)),
         9,
         19,
         5.5,
@@ -4553,13 +4669,13 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         drawMountainDeer(ctx, d0.x - deerDir * 44, fgY + 18, deerDir, 1.22, tSec + 0.9, dWalking ? 1 : 0, d0.grazing, amb, d0.resting);
       }
 
-      // Heroic Properly-Proportioned Foreground Showcase Trees Framing Both Banks
-      const koroiX = width * 0.91;
+      // Heroic Foreground Showcase Trees + 360° wings (trimmed so sunrise/sunset glows cleanly over peaks!)
+      const koroiX = width * 0.895;
       const koroiY = height * 0.885;
-      const koroiH = Math.min(height * 0.45, mtScaleCap * 1.04);
-      const banyanX = width * 0.075;
+      const koroiH = Math.min(height * 0.36, mtScaleCap * 0.88);
+      const banyanX = width * 0.085;
       const banyanY = height * 0.91;
-      const banyanH = Math.min(height * 0.51, mtScaleCap * 1.15);
+      const banyanH = Math.min(height * 0.42, mtScaleCap * 0.98);
 
       const mtNestSheltering = sky.rainWeight > 0.12 || sky.stormWeight > 0.25 || sky.dayWeight < 0.16;
       const mtNestFeeding = !mtNestSheltering && sky.twilight <= 0.18 && sky.dayWeight >= 0.46 && ((tSec * 0.048) % 1) >= 0.56 && ((tSec * 0.048) % 1) < 0.84;
@@ -4569,13 +4685,13 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           : pheno.season === 'barsha'
             ? 'kadamba'
             : 'jackfruit';
-      const mtKoroi = drawLeafyBengalTree(ctx, { ...common, baseX: koroiX, baseY: koroiY, heightPx: koroiH, trunkW: 16, seed: 3.3, species: pheno.season === 'grishmo' ? 'krishnachura' : 'koroi', rootVariant: 'spread_right' });
+      const mtKoroi = drawLeafyBengalTree(ctx, { ...fgCommon, baseX: koroiX, baseY: koroiY, heightPx: koroiH, trunkW: 15, seed: 3.3, species: pheno.season === 'grishmo' ? 'krishnachura' : 'koroi', rootVariant: 'spread_right' });
       const mtBanyan = drawLeafyBengalTree(ctx, {
-        ...common,
+        ...fgCommon,
         baseX: banyanX,
         baseY: banyanY,
         heightPx: banyanH,
-        trunkW: 21,
+        trunkW: 19,
         seed: 8.8,
         species: 'banyan',
         rootVariant: 'buttress',
@@ -4583,9 +4699,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           drawBirdNestWithChicks(ctx, c.x, c.y - 1, 'cup', 1.15, tSec, sky.dayWeight >= 0.16, mtNestFeeding, amb, sky.windFactor, sky.windSign);
         },
       });
-      const mtMango = drawLeafyBengalTree(ctx, { ...common, baseX: width * 0.78, baseY: height * 0.89, heightPx: Math.min(height * 0.37, mtScaleCap * 0.88), trunkW: 14.5, seed: 11.4, species: mtMidSpecies, rootVariant: 'spread_left' });
+      const mtMango = drawLeafyBengalTree(ctx, { ...fgCommon, baseX: width * 0.78, baseY: height * 0.89, heightPx: Math.min(height * 0.34, mtScaleCap * 0.82), trunkW: 14, seed: 11.4, species: mtMidSpecies, rootVariant: 'spread_left' });
+      drawLeafyBengalTree(ctx, { ...fgCommon, baseX: -width * 0.38, baseY: height * 0.90, heightPx: Math.min(height * 0.36, mtScaleCap * 0.86), trunkW: 15, seed: 2.9, species: 'koroi', rootVariant: 'spread_left' });
+      drawLeafyBengalTree(ctx, { ...fgCommon, baseX: width * 1.36, baseY: height * 0.90, heightPx: Math.min(height * 0.36, mtScaleCap * 0.86), trunkW: 15, seed: 6.1, species: 'jamun', rootVariant: 'spread_right' });
       drawBananaPlant(ctx, width, width * 0.165, height * 0.89, Math.min(height * 0.19, mtScaleCap * 0.44), 4.7, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sky.effectiveMoonVis);
-      drawBambooClump(ctx, width, width * 0.97, height * 0.92, Math.min(height * 0.40, mtScaleCap * 0.94), 10, 6.2, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
+      drawBambooClump(ctx, width, width * 0.955, height * 0.92, Math.min(height * 0.30, mtScaleCap * 0.78), 7, 6.2, sky.windFactor, sky.windSign, tSec, sky.dayWeight, sky.sunlightFactor, sprigPack);
 
       // Foreground Highland Meadow Trekker + Companion admiring the waterfall & ridge trail
       if (sky.fogWeight < 0.72 && sky.stormWeight < 0.55) {
@@ -4669,16 +4787,17 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         const mkPos2 = mtBanyan.perches[0] ?? { x: banyanX + 18, y: banyanY - banyanH * 0.58 };
         drawMountainMonkey(ctx, mkPos2.x, mkPos2.y + 4, 1, 1.26, tSec + 4.3, mkRest ? 'resting' : 'eating', amb);
       }
+      ctx.restore();
 
       const mtPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean }> = [];
-      if (mtKoroi.perches[0]) mtPerches.push({ ...mtKoroi.perches[0], species: 'eagle', exact: true });
-      if (mtBanyan.perches[1]) mtPerches.push({ ...mtBanyan.perches[1], species: 'sparrow', exact: true });
-      if (mtMango.perches[0]) mtPerches.push({ ...mtMango.perches[0], species: 'doel', exact: true });
+      if (mtKoroi.perches[0]) mtPerches.push({ x: mtKoroi.perches[0].x + fgShift, y: mtKoroi.perches[0].y, species: 'eagle', exact: true });
+      if (mtBanyan.perches[1]) mtPerches.push({ x: mtBanyan.perches[1].x + fgShift, y: mtBanyan.perches[1].y, species: 'sparrow', exact: true });
+      if (mtMango.perches[0]) mtPerches.push({ x: mtMango.perches[0].x + fgShift, y: mtMango.perches[0].y, species: 'doel', exact: true });
 
       const mtNests: Array<{ x: number; y: number; species: BirdSpecies; style: 'cup' | 'weaver'; scale?: number; exact?: boolean; skipNestBody?: boolean }> = [];
       if (mtBanyan.forkCrotches[0]) {
         mtNests.push({
-          x: mtBanyan.forkCrotches[0].x,
+          x: mtBanyan.forkCrotches[0].x + fgShift,
           y: mtBanyan.forkCrotches[0].y - 1,
           species: 'doel',
           style: 'cup',
@@ -4926,9 +5045,12 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const amb = 0.2 + sky.dayWeight * 0.8;
       const lightGlow = clamp01((1 - sky.dayWeight) * 1.25 + sky.rainWeight * 0.35);
       const common = treeCommon(sky, pheno);
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const midCommon = { ...common, orbX: sky.orbX - midShift };
       const floorTop = wallY + height * 0.075;
 
-      // Neighboring 3D apartment buildings across skyline with diverse modern architectural styles & varied heights
+      // Neighboring 3D apartment buildings across 360° skyline with lowered solar vista corridors for sunrise/sunset
       const roofSkyPalettes: RGB[] = [
         [124, 114, 102],
         [72, 98, 124],
@@ -4937,19 +5059,30 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         [104, 98, 114],
       ];
       const bCount = Math.max(6, Math.ceil(width / 104));
-      for (let b = 0; b < bCount; b++) {
+      ctx.save();
+      ctx.translate(farShift, 0);
+      for (let b = -6; b < bCount + 6; b++) {
         const slotW = width / bCount;
         const bx = b * slotW + 2;
-        const bw = slotW - (10 + ((b * 3) % 3) * 5);
-        const bh = height * (0.115 + ((b * 11 + 3) % 6) * 0.021);
-        const rTint = roofSkyPalettes[b % roofSkyPalettes.length];
-        draw3DCityBuilding(ctx, bx, wallY, bw, bh, 15, b * 5 + 7, amb * 0.9, lightGlow, rTint, lerpRgb(rTint, [22, 28, 38], 0.42));
+        const bw = slotW - (10 + ((Math.abs(b) * 3) % 3) * 5);
+        const bMid = bx + bw * 0.5;
+        const inSolarCorridor = (bMid > -width * 0.25 && bMid < width * 0.04) || (bMid > width * 0.90 && bMid < width * 1.25);
+        const bh = inSolarCorridor
+          ? height * 0.045
+          : height * (0.105 + ((Math.abs(b) * 11 + 3) % 6) * 0.019);
+        const bIdx = ((b % roofSkyPalettes.length) + roofSkyPalettes.length) % roofSkyPalettes.length;
+        const rTint = roofSkyPalettes[bIdx];
+        draw3DCityBuilding(ctx, bx, wallY, bw, bh, 15, Math.abs(b) * 5 + 7, amb * 0.9, lightGlow, rTint, lerpRgb(rTint, [22, 28, 38], 0.42));
       }
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(midShift, 0);
 
       // Left foreground rooftop stair-room (চিলেকোঠার দরজা, গ্রিল-দেওয়া জানালা ও ছাদের পানির ট্যাংক)
-      const chBaseX = width * 0.03;
-      const chW = Math.min(144, width * 0.24);
-      const chH = 158;
+      const chBaseX = width * 0.055;
+      const chW = Math.min(138, width * 0.22);
+      const chH = 132;
       const roofScale = Math.max(2.15, Math.min(2.75, height / 215));
 
       const wallGrad = ctx.createLinearGradient(chBaseX, wallY - chH, chBaseX, wallY);
@@ -5045,29 +5178,29 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       ctx.lineTo(winX + 22, winY + 13);
       ctx.stroke();
 
-      // 3D Weathered Masonry Parapet Wall + Coping Stone Ledge + Brick Mortar Detail
+      // 3D Weathered Masonry Parapet Wall + Coping Stone Ledge + Brick Mortar Detail across 360° rooftop span
       ctx.fillStyle = rgbCss(lerpRgb([18, 22, 30], [78, 82, 92], amb));
-      ctx.fillRect(0, wallY, width, height * 0.075);
+      ctx.fillRect(-width * 0.85, wallY, width * 2.7, height * 0.075);
       ctx.fillStyle = `rgba(12, 16, 24, ${(0.22 + amb * 0.12).toFixed(2)})`;
-      for (let br = 0; br < width; br += 36) {
+      for (let br = -width * 0.85; br < width * 1.85; br += 36) {
         ctx.fillRect(br, wallY + 8, 1.2, 8);
         ctx.fillRect(br + 18, wallY + 18, 1.2, 8);
       }
       ctx.fillStyle = rgbCss(lerpRgb([28, 32, 42], [122, 128, 138], amb));
-      ctx.fillRect(0, wallY - 6, width, 7);
+      ctx.fillRect(-width * 0.85, wallY - 6, width * 2.7, 7);
       ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-      ctx.fillRect(0, wallY + 1, width, 2.5);
+      ctx.fillRect(-width * 0.85, wallY + 1, width * 2.7, 2.5);
 
       const floorGrad = ctx.createLinearGradient(0, floorTop, 0, height);
       floorGrad.addColorStop(0, rgbCss(lerpRgb([14, 18, 24], [68, 72, 82], amb)));
       floorGrad.addColorStop(1, rgbCss(lerpRgb([10, 12, 18], [50, 54, 64], amb)));
       ctx.fillStyle = floorGrad;
-      ctx.fillRect(0, floorTop, width, height - floorTop);
+      ctx.fillRect(-width * 0.85, floorTop, width * 2.7, height - floorTop);
 
       // Subtle concrete terrace tile grid lines in perspective
       ctx.strokeStyle = `rgba(15, 23, 42, ${(0.25 + amb * 0.18).toFixed(2)})`;
       ctx.lineWidth = 1;
-      for (let gx = 0; gx < width; gx += 68) {
+      for (let gx = -width * 0.85; gx <= width * 1.85; gx += 68) {
         ctx.beginPath();
         ctx.moveTo(gx, floorTop);
         ctx.lineTo(gx + (gx - width * 0.5) * 0.28, height);
@@ -5366,22 +5499,22 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
-      // Overhead festoon lights (মরিচবাতি — >=50% softer night glow)
+      // Overhead festoon lights (মরিচবাতি — extended gently across 360° terrace)
       const sag = 24;
       const p0y = height * 0.28;
       const p1y = height * 0.24;
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(0, p0y);
-      ctx.quadraticCurveTo(width * 0.5, (p0y + p1y) * 0.5 + sag, width, p1y);
+      ctx.moveTo(-width * 0.85, p0y);
+      ctx.quadraticCurveTo(width * 0.5, (p0y + p1y) * 0.5 + sag, width * 1.85, p1y);
       ctx.stroke();
 
-      const bulbCount = 9;
+      const bulbCount = 24;
       for (let bi = 1; bi < bulbCount; bi++) {
         const t = bi / bulbCount;
         const u = 1 - t;
-        const bx = width * t + Math.sin(tSec * 2 + bi) * sky.windFactor * 3;
+        const bx = lerp(-width * 0.85, width * 1.85, t) + Math.sin(tSec * 2 + bi) * sky.windFactor * 3;
         const by = u * u * p0y + 2 * u * t * ((p0y + p1y) * 0.5 + sag) + t * t * p1y;
         ctx.fillStyle = lightGlow > 0.12 ? 'rgba(244, 212, 118, 0.68)' : '#cbd5e1';
         ctx.beginPath();
@@ -5398,8 +5531,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       }
 
-      // Rich 3D Terracotta & Ceramic Flower Pots seated squarely across rooftop parapet
+      // Rich 3D Terracotta & Ceramic Flower Pots seated squarely across rooftop parapet (including 360° wings)
       const parapetPots: Array<{ x: number; kind: PottedFlowerKind; col: RGB; sc: number; trail: boolean }> = [
+        { x: -0.35, kind: 'rose', col: [244, 63, 94], sc: 0.76, trail: true },
+        { x: -0.22, kind: 'marigold', col: [245, 158, 11], sc: 0.72, trail: false },
+        { x: -0.09, kind: 'jasmine', col: [248, 250, 252], sc: 0.74, trail: true },
         { x: 0.275, kind: 'jasmine', col: [248, 250, 252], sc: 0.72, trail: true },
         { x: 0.48, kind: 'sunflower', col: [250, 204, 21], sc: 0.74, trail: false },
         { x: 0.565, kind: 'rose', col: [244, 63, 94], sc: 0.78, trail: true },
@@ -5407,6 +5543,9 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         { x: 0.735, kind: 'hibiscus', col: [239, 68, 68], sc: 0.78, trail: false },
         { x: 0.825, kind: 'jasmine', col: [254, 249, 231], sc: 0.72, trail: true },
         { x: 0.91, kind: 'bougainvillea', col: [217, 70, 239], sc: 0.80, trail: true },
+        { x: 1.04, kind: 'hibiscus', col: [239, 68, 68], sc: 0.76, trail: false },
+        { x: 1.18, kind: 'sunflower', col: [250, 204, 21], sc: 0.74, trail: false },
+        { x: 1.32, kind: 'bougainvillea', col: [236, 72, 153], sc: 0.78, trail: true },
       ];
       parapetPots.forEach((ps, pi) => {
         draw3DPottedFlower(
@@ -5460,7 +5599,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
 
         tubAnchors.push(
           drawLeafyBengalTree(ctx, {
-            ...common,
+            ...midCommon,
             baseX: tt.x,
             baseY: tt.y - 23.5,
             heightPx: tt.h,
@@ -5688,9 +5827,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
+      ctx.restore();
+
       const roofPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean; headTilt?: number }> = [
         {
-          x: bowlX - 11,
+          x: bowlX - 11 + midShift,
           y: bowlY - 1.5,
           species: 'pigeon',
           face: 1,
@@ -5698,8 +5839,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           headTilt: Math.max(0, Math.sin(tSec * 2.1)) * 0.65,
         },
       ];
-      if (tubAnchors[0]?.perches[0]) roofPerches.push({ ...tubAnchors[0].perches[0], species: 'sparrow', exact: true });
-      if (tubAnchors[1]?.perches[0]) roofPerches.push({ ...tubAnchors[1].perches[0], species: 'doel', exact: true });
+      if (tubAnchors[0]?.perches[0]) roofPerches.push({ ...tubAnchors[0].perches[0], x: tubAnchors[0].perches[0].x + midShift, species: 'sparrow', exact: true });
+      if (tubAnchors[1]?.perches[0]) roofPerches.push({ ...tubAnchors[1].perches[0], x: tubAnchors[1].perches[0].x + midShift, species: 'doel', exact: true });
 
       renderSceneBirds(
         sky,
@@ -5717,62 +5858,75 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
     };
 
     const renderHaor = (sky: AtmosphericSkyContext, pheno: BengaliCalendarState, dt: number): number => {
-      const horY = height * 0.52;
+      const horY = height * 0.50;
       const amb = 0.22 + sky.dayWeight * 0.78;
       const lightGlow = clamp01((1 - sky.dayWeight) * 1.25 + sky.rainWeight * 0.25);
       const common = treeCommon(sky, pheno);
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const midCommon = { ...common, orbX: sky.orbX - midShift };
       const isNightSleep = sky.dayWeight <= 0.16;
 
+      ctx.save();
+      ctx.translate(farShift, 0);
       drawHorizonTreeline(horY, 18, 0.7, rgbCss(lerpRgb([12, 20, 32], [86, 118, 146], amb * 0.65)));
 
-      // Distant haor island homestead mound (হাটি) on horizon right with muted dusk lantern speck
-      const hatiX = width * 0.80;
-      ctx.fillStyle = rgbCss(lerpRgb([12, 18, 24], [52, 74, 52], amb));
-      ctx.beginPath();
-      ctx.moveTo(hatiX - 58, horY + 4);
-      ctx.quadraticCurveTo(hatiX, horY - 12, hatiX + 58, horY + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = rgbCss(lerpRgb([18, 22, 26], [108, 114, 122], amb));
-      ctx.fillRect(hatiX - 18, horY - 10, 22, 8);
-      if (lightGlow > 0.18) {
-        ctx.fillStyle = `rgba(234, 192, 98, ${(0.28 * lightGlow).toFixed(2)})`;
-        ctx.fillRect(hatiX - 11, horY - 7, 3, 3);
-      }
+      // Distant haor island homestead mounds (হাটি) across 360° panoramic wetland horizon
+      [0.80, -0.35, 1.32].forEach((hxFrac) => {
+        const hatiX = width * hxFrac;
+        ctx.fillStyle = rgbCss(lerpRgb([12, 18, 24], [52, 74, 52], amb));
+        ctx.beginPath();
+        ctx.moveTo(hatiX - 58, horY + 4);
+        ctx.quadraticCurveTo(hatiX, horY - 12, hatiX + 58, horY + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = rgbCss(lerpRgb([18, 22, 26], [108, 114, 122], amb));
+        ctx.fillRect(hatiX - 18, horY - 10, 22, 8);
+        if (lightGlow > 0.18) {
+          ctx.fillStyle = `rgba(234, 192, 98, ${(0.28 * lightGlow).toFixed(2)})`;
+          ctx.fillRect(hatiX - 11, horY - 7, 3, 3);
+        }
+      });
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(midShift, 0);
 
       const hGrad = ctx.createLinearGradient(0, horY, 0, height);
       hGrad.addColorStop(0, rgbCss(lerpRgb(sky.horRgb, [28, 62, 88], 0.28)));
       hGrad.addColorStop(0.5, rgbCss(lerpRgb(sky.midRgb, [18, 48, 72], 0.48)));
       hGrad.addColorStop(1, rgbCss(lerpRgb(sky.topRgb, [12, 34, 54], 0.58)));
       ctx.fillStyle = hGrad;
-      ctx.fillRect(0, horY, width, height - horY);
+      ctx.fillRect(-width * 0.85, horY, width * 2.7, height - horY);
 
       drawAnimatedWaterSurface(horY, height, amb, sky, true);
-      drawWaterShimmer(ctx, sky.orbX, horY, height, tSec, sky);
+      drawWaterShimmer(ctx, sky.orbX - midShift, horY, height, tSec, sky);
 
-      // Well-spaced Submerged Hijol grove & strict Painter's Depth Sort queue so ZERO boat or net overlaps ANY tree!
+      // Well-spaced Submerged Hijol grove across 360° & strict Painter's Depth Sort queue so ZERO boat or net overlaps ANY tree!
       const hijols = [
-        { hx: 0.11, hy: 0.66, h: 0.34, seed: 10.2, rv: 'buttress' as TreeRootVariant },
-        { hx: 0.21, hy: 0.71, h: 0.28, seed: 14.5, rv: 'spread_left' as TreeRootVariant },
-        { hx: 0.89, hy: 0.69, h: 0.36, seed: 18.1, rv: 'spread_right' as TreeRootVariant },
+        { hx: -0.38, hy: 0.67, h: 0.30, seed: 8.4, rv: 'spread_right' as TreeRootVariant },
+        { hx: 0.11, hy: 0.66, h: 0.32, seed: 10.2, rv: 'buttress' as TreeRootVariant },
+        { hx: 0.21, hy: 0.71, h: 0.27, seed: 14.5, rv: 'spread_left' as TreeRootVariant },
+        { hx: 0.89, hy: 0.69, h: 0.33, seed: 18.1, rv: 'spread_right' as TreeRootVariant },
+        { hx: 1.38, hy: 0.68, h: 0.31, seed: 22.3, rv: 'buttress' as TreeRootVariant },
       ];
 
       if (!prefersReducedMotion && !isNightSleep) {
         const farBoat = boats[2];
         farBoat.x += dt * farBoat.dir * (farBoat.speed * 0.54);
         farBoat.phase += dt * 1.9;
-        if (farBoat.dir > 0 && farBoat.x > width + 110) farBoat.x = -110;
-        if (farBoat.dir < 0 && farBoat.x < -110) farBoat.x = width + 110;
+        if (farBoat.dir > 0 && farBoat.x > width * 1.45) farBoat.x = -width * 0.45;
+        if (farBoat.dir < 0 && farBoat.x < -width * 0.45) farBoat.x = width * 1.45;
 
         const nearBoat = boats[1];
         nearBoat.x += dt * nearBoat.dir * (nearBoat.speed * 1.15);
         nearBoat.phase += dt * 2.1;
-        if (nearBoat.dir > 0 && nearBoat.x > width + 110) nearBoat.x = -110;
-        if (nearBoat.dir < 0 && nearBoat.x < -110) nearBoat.x = width + 110;
+        if (nearBoat.dir > 0 && nearBoat.x > width * 1.45) nearBoat.x = -width * 0.45;
+        if (nearBoat.dir < 0 && nearBoat.x < -width * 0.45) nearBoat.x = width * 1.45;
       }
 
       const drawQueue: Array<{ sortY: number; draw: () => void }> = [];
-      const hijolAnchors: Array<ReturnType<typeof drawLeafyBengalTree> | null> = [null, null, null];
+      const hijolAnchors: Array<ReturnType<typeof drawLeafyBengalTree> | null> = [null, null, null, null, null];
       const hNestSheltering = sky.rainWeight > 0.12 || sky.stormWeight > 0.25 || sky.dayWeight < 0.16;
       const hNestFeeding = !hNestSheltering && sky.twilight <= 0.18 && sky.dayWeight >= 0.46 && ((tSec * 0.048) % 1) >= 0.56 && ((tSec * 0.048) % 1) < 0.84;
 
@@ -5790,15 +5944,15 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
             ctx.fill();
             ctx.restore();
             hijolAnchors[hi] = drawLeafyBengalTree(ctx, {
-              ...common,
+              ...midCommon,
               baseX: tx,
               baseY: ty,
-              heightPx: Math.min(height * ht.h, Math.max(295, width * 0.42)),
+              heightPx: Math.min(height * ht.h, Math.max(275, width * 0.39)),
               trunkW: 14,
               seed: ht.seed,
               species: 'hijol',
               rootVariant: ht.rv,
-              renderForkNest: hi === 0
+              renderForkNest: hi === 1
                 ? (c) => {
                     drawBirdNestWithChicks(ctx, c.x, c.y - 1, 'cup', 1.12, tSec, sky.dayWeight >= 0.16, hNestFeeding, amb, sky.windFactor, sky.windSign);
                   }
@@ -5969,12 +6123,14 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
+      ctx.restore();
+
       const haorPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean }> = [];
-      if (hijolAnchors[0]?.perches[0]) haorPerches.push({ ...hijolAnchors[0].perches[0], species: 'egret', exact: true });
-      if (hijolAnchors[2]?.perches[0]) haorPerches.push({ ...hijolAnchors[2].perches[0], species: 'egret', exact: true });
+      if (hijolAnchors[1]?.perches[0]) haorPerches.push({ ...hijolAnchors[1].perches[0], x: hijolAnchors[1].perches[0].x + midShift, species: 'egret', exact: true });
+      if (hijolAnchors[3]?.perches[0]) haorPerches.push({ ...hijolAnchors[3].perches[0], x: hijolAnchors[3].perches[0].x + midShift, species: 'egret', exact: true });
       const haorNests: Array<{ x: number; y: number; species: BirdSpecies; style: 'cup' | 'weaver'; scale?: number; exact?: boolean; skipNestBody?: boolean }> = [];
-      if (hijolAnchors[0]?.forkCrotches[0]) {
-        haorNests.push({ x: hijolAnchors[0].forkCrotches[0].x, y: hijolAnchors[0].forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 1.12, exact: true, skipNestBody: true });
+      if (hijolAnchors[1]?.forkCrotches[0]) {
+        haorNests.push({ x: hijolAnchors[1].forkCrotches[0].x + midShift, y: hijolAnchors[1].forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 1.12, exact: true, skipNestBody: true });
       }
 
       renderSceneBirds(
@@ -5993,36 +6149,21 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       const amb = 0.24 + sky.dayWeight * 0.76;
       const lightGlow = clamp01((1 - sky.dayWeight) * 1.2 + sky.rainWeight * 0.25);
       const common = treeCommon(sky, pheno);
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const midCommon = { ...common, orbX: sky.orbX - midShift };
       const isDeepNight = sky.dayWeight < 0.14 && sky.twilight <= 0.14;
       const isDuskWalkHome = sky.twilight > 0.14 || (sky.dayWeight >= 0.14 && sky.dayWeight < 0.48);
 
-      // Distant estate bungalow atop far ridge (চা বাগানের বাংলো) with gentle muted window glow
-      const bngX = width * 0.72;
-      const bngY = height * 0.44;
-      ctx.fillStyle = rgbCss(lerpRgb([16, 20, 22], [186, 182, 168], amb), 0.85);
-      ctx.fillRect(bngX - 18, bngY - 12, 36, 12);
-      ctx.fillStyle = rgbCss(lerpRgb([22, 14, 14], [128, 48, 38], amb));
-      ctx.beginPath();
-      ctx.moveTo(bngX - 24, bngY - 11);
-      ctx.lineTo(bngX, bngY - 21);
-      ctx.lineTo(bngX + 24, bngY - 11);
-      ctx.closePath();
-      ctx.fill();
-      if (lightGlow > 0.18) {
-        ctx.fillStyle = `rgba(236, 192, 98, ${(0.28 * lightGlow).toFixed(2)})`;
-        ctx.fillRect(bngX - 9, bngY - 8, 5, 4);
-        ctx.fillRect(bngX + 4, bngY - 8, 5, 4);
-      }
-
-      // 4 Undulating Sculpted 3D Tea Hillside Terraces (solid opaque overlapping 3D tea cushions — NEVER flat horizontal stripes!)
+      // 4 Undulating Sculpted 3D Tea Hillside Terraces spanning 360° panorama
       const slopes = [
-        { yBase: 0.45, freq: 0.0075, amp: 28, rgb: [20, 62, 28] as RGB, bandRows: 2 },
-        { yBase: 0.56, freq: 0.0095, amp: 34, rgb: [24, 76, 32] as RGB, bandRows: 3 },
-        { yBase: 0.69, freq: 0.0085, amp: 30, rgb: [28, 90, 34] as RGB, bandRows: 3 },
+        { yBase: 0.45, freq: 0.0075, amp: 24, rgb: [20, 62, 28] as RGB, bandRows: 2 },
+        { yBase: 0.56, freq: 0.0095, amp: 32, rgb: [24, 76, 32] as RGB, bandRows: 3 },
+        { yBase: 0.69, freq: 0.0085, amp: 28, rgb: [28, 90, 34] as RGB, bandRows: 3 },
         { yBase: 0.82, freq: 0.0105, amp: 22, rgb: [22, 70, 28] as RGB, bandRows: 3 },
       ];
 
-      slopes.forEach((s, si) => {
+      const drawTeaSlope = (s: (typeof slopes)[number], si: number) => {
         const y0 = height * s.yBase;
         const fillCol = lerpRgb([9, 20, 14], s.rgb, amb);
         const shadeUnder = lerpRgb([6, 14, 10], lerpRgb(s.rgb, [8, 22, 12], 0.45), amb);
@@ -6031,21 +6172,20 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         hillGrad.addColorStop(1, rgbCss(shadeUnder));
         ctx.fillStyle = hillGrad;
         ctx.beginPath();
-        ctx.moveTo(0, height);
-        for (let x = 0; x <= width + 20; x += 20) {
+        ctx.moveTo(-width * 0.85, height);
+        for (let x = -width * 0.85; x <= width * 1.85 + 20; x += 20) {
           const y = y0 + Math.sin(x * s.freq + si * 1.8) * s.amp;
           ctx.lineTo(x, y);
         }
-        ctx.lineTo(width, height);
+        ctx.lineTo(width * 1.85 + 20, height);
         ctx.closePath();
         ctx.fill();
 
-        // Tightly shingled matte leafy tea shrub hedges with organic organic vertical/scale variation (zero ribbon domes!)
         const bushW = 92 + si * 14;
         const bushH = 52 + si * 9;
         const stepX = 24 + si * 4;
         for (let row = 0; row < s.bandRows; row++) {
-          for (let bx = -24; bx <= width + stepX; bx += stepX) {
+          for (let bx = -width * 0.85 - 24; bx <= width * 1.85 + stepX; bx += stepX) {
             const idx = Math.abs(Math.floor(bx / stepX + si * 7 + row * 13));
             const jitterY = Math.sin(idx * 2.7 + si) * 5.5;
             const scaleVar = 0.92 + ((idx % 4) * 0.06);
@@ -6071,52 +6211,87 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           mg.addColorStop(0.5, `rgba(226, 238, 246, ${(0.16 + sky.fogWeight * 0.24).toFixed(2)})`);
           mg.addColorStop(1, 'rgba(226, 238, 246, 0)');
           ctx.fillStyle = mg;
-          ctx.fillRect(0, y0 - 12, width, 36);
+          ctx.fillRect(-width * 0.85, y0 - 12, width * 2.7, 36);
+        }
+      };
+
+      // Far ridge bungalow & horizon hill move slowly for genuine 3D depth parallax
+      ctx.save();
+      ctx.translate(farShift, 0);
+      [0.72, -0.34, 1.32].forEach((bxFrac) => {
+        const bngX = width * bxFrac;
+        const bngY = height * 0.44;
+        ctx.fillStyle = rgbCss(lerpRgb([16, 20, 22], [186, 182, 168], amb), 0.85);
+        ctx.fillRect(bngX - 18, bngY - 12, 36, 12);
+        ctx.fillStyle = rgbCss(lerpRgb([22, 14, 14], [128, 48, 38], amb));
+        ctx.beginPath();
+        ctx.moveTo(bngX - 24, bngY - 11);
+        ctx.lineTo(bngX, bngY - 21);
+        ctx.lineTo(bngX + 24, bngY - 11);
+        ctx.closePath();
+        ctx.fill();
+        if (lightGlow > 0.18) {
+          ctx.fillStyle = `rgba(236, 192, 98, ${(0.28 * lightGlow).toFixed(2)})`;
+          ctx.fillRect(bngX - 9, bngY - 8, 5, 4);
+          ctx.fillRect(bngX + 4, bngY - 8, 5, 4);
         }
       });
+      drawTeaSlope(slopes[0], 0);
+      ctx.restore();
 
-      // Perspective Red-Clay Tea Estate Trail carved naturally between lush grassy shoulders (NEVER a thin pencil stroke!)
+      ctx.save();
+      ctx.translate(midShift, 0);
+      for (let si = 1; si < slopes.length; si++) {
+        drawTeaSlope(slopes[si], si);
+      }
+
+      // Perspective Red-Clay Tea Estate Trail carved naturally between lush grassy shoulders across 360° width
       const trailBotY = height * 0.94;
       const trailTopY = height * 0.79;
       const trailGrad = ctx.createLinearGradient(0, trailTopY, 0, height);
       trailGrad.addColorStop(0, rgbCss(lerpRgb([24, 16, 12], [124, 72, 46], amb)));
       trailGrad.addColorStop(1, rgbCss(lerpRgb([18, 12, 10], [156, 94, 58], amb)));
+      const trailTopAt = (gx: number) => lerp(trailBotY - 22, trailTopY + 10, gx / width) - Math.sin((gx / width) * Math.PI) * 10;
 
-      // Soft shaded earthen shoulder embankment under trail
       ctx.fillStyle = rgbCss(lerpRgb([12, 18, 12], [44, 76, 30], amb));
       ctx.beginPath();
-      ctx.moveTo(0, trailBotY - 38);
-      ctx.quadraticCurveTo(width * 0.52, trailTopY - 12, width, trailTopY + 4);
-      ctx.lineTo(width, height);
-      ctx.lineTo(0, height);
+      ctx.moveTo(-width * 0.85, height);
+      for (let gx = -width * 0.85; gx <= width * 1.85 + 24; gx += 24) {
+        ctx.lineTo(gx, trailTopAt(gx) - 16);
+      }
+      ctx.lineTo(width * 1.85 + 24, height);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = trailGrad;
       ctx.beginPath();
-      ctx.moveTo(0, trailBotY - 22);
-      ctx.quadraticCurveTo(width * 0.52, trailTopY - 2, width, trailTopY + 10);
-      ctx.lineTo(width, trailTopY + 26);
-      ctx.quadraticCurveTo(width * 0.52, trailTopY + 34, 0, height + 6);
+      for (let gx = -width * 0.85; gx <= width * 1.85 + 24; gx += 24) {
+        if (gx === -width * 0.85) ctx.moveTo(gx, trailTopAt(gx));
+        else ctx.lineTo(gx, trailTopAt(gx));
+      }
+      ctx.lineTo(width * 1.85 + 24, height + 8);
+      ctx.lineTo(-width * 0.85, height + 8);
       ctx.closePath();
       ctx.fill();
 
-      // Subtle darker wheel/footpath track ruts & warm trail edge highlight
       ctx.strokeStyle = `rgba(38, 20, 12, ${(0.16 + amb * 0.14).toFixed(2)})`;
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(0, trailBotY - 6);
-      ctx.quadraticCurveTo(width * 0.52, trailTopY + 14, width, trailTopY + 19);
+      for (let gx = -width * 0.85; gx <= width * 1.85 + 24; gx += 24) {
+        const y = trailTopAt(gx) + 15;
+        if (gx === -width * 0.85) ctx.moveTo(gx, y);
+        else ctx.lineTo(gx, y);
+      }
       ctx.stroke();
 
       // Lush grassy borders flanking trail cleanly
       drawGrassTuftBand(
         ctx,
         width,
-        0,
-        width,
-        (gx) => lerp(trailBotY - 22, trailTopY + 10, gx / width) - Math.sin((gx / width) * Math.PI) * 10,
-        Math.min(125, Math.floor(width / 7.5)),
+        -width * 0.85,
+        width * 2.7,
+        trailTopAt,
+        Math.min(280, Math.floor((width * 2.7) / 7.5)),
         7,
         15,
         3.9,
@@ -6130,11 +6305,12 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         sprigPack
       );
 
-      // Tea Shade Trees positioned off to left (`0.11`) and right (`0.89`) so center sky stays wide open for Sun & Moon!
-      // Plus a graceful slender coconut palm off-center left (`0.33`) clear of central sun arc!
+      // Tea Shade Trees across 360° wings — trimmed nicely so Sunrise & Sunset arc stays clear!
       const koroiSpecs: Array<{ kx: number; ky: number; rv: TreeRootVariant; sp: TreeSpecies }> = [
+        { kx: -0.36, ky: 0.63, rv: 'buttress', sp: 'koroi' },
         { kx: 0.11, ky: 0.61, rv: 'spread_left', sp: 'koroi' },
         { kx: 0.89, ky: 0.67, rv: 'spread_right', sp: pheno.season === 'basanta' ? 'shimul' : pheno.season === 'barsha' ? 'kadamba' : 'krishnachura' },
+        { kx: 1.38, ky: 0.64, rv: 'spread_left', sp: 'koroi' },
       ];
       const teaTreeAnchors: ReturnType<typeof drawLeafyBengalTree>[] = [];
       const teaNestSheltering = sky.rainWeight > 0.12 || sky.stormWeight > 0.25 || sky.dayWeight < 0.16;
@@ -6149,15 +6325,15 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         ctx.fill();
         teaTreeAnchors.push(
           drawLeafyBengalTree(ctx, {
-            ...common,
+            ...midCommon,
             baseX: tx,
             baseY: ty,
-            heightPx: Math.min(height * 0.40, Math.max(295, width * 0.42)),
+            heightPx: Math.min(height * 0.34, Math.max(255, width * 0.36)),
             trunkW: 15,
             seed: 12.4 + ki * 4.3,
             species: ks.sp,
             rootVariant: ks.rv,
-            renderForkNest: ki === 0
+            renderForkNest: ki === 1
               ? (c) => {
                   drawBirdNestWithChicks(ctx, c.x, c.y - 1, 'cup', 1.12, tSec, sky.dayWeight >= 0.16, teaNestFeeding, amb, sky.windFactor, sky.windSign);
                 }
@@ -6176,7 +6352,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         width,
         width * 0.33,
         height * 0.65,
-        Math.min(height * 0.33, Math.max(240, width * 0.34)),
+        Math.min(height * 0.30, Math.max(220, width * 0.32)),
         -0.08,
         8,
         6.4,
@@ -6184,7 +6360,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         sky.windFactor,
         sky.windSign,
         tSec,
-        sky.orbX,
+        sky.orbX - midShift,
         sky.orbY,
         rgbCss(lerpRgb([16, 14, 12], [62, 50, 38], amb)),
         sky.sunlightFactor > 0.16 ? rgbCss([220, 178, 112], 0.55) : null,
@@ -6201,8 +6377,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           const ch = Math.floor(st / 140);
           const u = (st % 140) / 140;
           const revDir = ch % 2 === 1;
-          const entryX = revDir ? width + 44 : -44;
-          const exitX = revDir ? -44 : width + 44;
+          const entryX = revDir ? width * 1.35 : -width * 0.35;
+          const exitX = revDir ? -width * 0.35 : width * 1.35;
           const pluckStart = revDir ? width * 0.68 : width * 0.25;
           const pluckEnd = revDir ? width * 0.26 : width * 0.66;
           const slopeY = ch % 3 === 1 ? height * 0.66 : height * 0.725;
@@ -6250,15 +6426,15 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (!prefersReducedMotion && !admiringView) {
           p.xFrac += dt * p.dir * (p.speed * 0.70);
           p.walkPhase += dt * (p.speed * 170);
-          if (p.xFrac > 1.06) p.xFrac = -0.06;
-          if (p.xFrac < -0.06) p.xFrac = 1.06;
+          if (p.xFrac > 1.25) p.xFrac = -0.25;
+          if (p.xFrac < -0.25) p.xFrac = 1.25;
         }
-        const vx = clamp01(p.xFrac);
-        const vy = lerp(trailBotY - 2, trailTopY + 20, vx) - Math.sin(vx * Math.PI) * 6;
+        const vx = p.xFrac;
+        const vy = trailTopAt(p.xFrac * width) + 18;
         const visitorOutfits: HumanOutfit[] = ['sari', 'panjabi', 'office'];
         const visitorCoats: RGB[] = [[190, 48, 66], [224, 228, 236], [76, 134, 174]];
         drawRealisticPerson(ctx, {
-          x: p.xFrac * width,
+          x: vx * width,
           y: vy,
           facing: p.dir,
           scale: 1.52,
@@ -6284,11 +6460,10 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (!prefersReducedMotion) {
           pt.xFrac += dt * pt.dir * (pt.speed * 0.68);
           pt.walkPhase += dt * (pt.speed * 165);
-          if (pt.xFrac > 1.08) pt.xFrac = -0.08;
-          if (pt.xFrac < -0.08) pt.xFrac = 1.08;
+          if (pt.xFrac > 1.28) pt.xFrac = -0.28;
+          if (pt.xFrac < -0.28) pt.xFrac = 1.28;
         }
-        const pxT = clamp01(pt.xFrac);
-        const pyT = lerp(trailBotY + 4, trailTopY + 24, pxT) - Math.sin(pxT * Math.PI) * 6;
+        const pyT = trailTopAt(pt.xFrac * width) + 23;
         drawRealisticPerson(ctx, {
           x: pt.xFrac * width,
           y: pyT,
@@ -6312,12 +6487,14 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
+      ctx.restore();
+
       const teaPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean }> = [];
-      if (teaTreeAnchors[0]?.perches[0]) teaPerches.push({ ...teaTreeAnchors[0].perches[0], species: 'sparrow', exact: true });
-      if (teaTreeAnchors[1]?.perches[0]) teaPerches.push({ ...teaTreeAnchors[1].perches[0], species: 'doel', exact: true });
+      if (teaTreeAnchors[1]?.perches[0]) teaPerches.push({ ...teaTreeAnchors[1].perches[0], x: teaTreeAnchors[1].perches[0].x + midShift, species: 'sparrow', exact: true });
+      if (teaTreeAnchors[2]?.perches[0]) teaPerches.push({ ...teaTreeAnchors[2].perches[0], x: teaTreeAnchors[2].perches[0].x + midShift, species: 'doel', exact: true });
       const teaNests: Array<{ x: number; y: number; species: BirdSpecies; style: 'cup' | 'weaver'; scale?: number; exact?: boolean; skipNestBody?: boolean }> = [];
-      if (teaTreeAnchors[0]?.forkCrotches[0]) {
-        teaNests.push({ x: teaTreeAnchors[0].forkCrotches[0].x, y: teaTreeAnchors[0].forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 1.12, exact: true, skipNestBody: true });
+      if (teaTreeAnchors[1]?.forkCrotches[0]) {
+        teaNests.push({ x: teaTreeAnchors[1].forkCrotches[0].x + midShift, y: teaTreeAnchors[1].forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 1.12, exact: true, skipNestBody: true });
       }
 
       renderSceneBirds(
@@ -6333,24 +6510,33 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
     };
 
     const renderRailBridge = (sky: AtmosphericSkyContext, pheno: BengaliCalendarState, dt: number): number => {
-      const horY = height * 0.56;
-      const deckY = height * 0.59;
+      const horY = height * 0.525;
+      const deckY = height * 0.565;
       const bankY = height * 0.85;
       const amb = 0.2 + sky.dayWeight * 0.8;
       const lightGlow = clamp01((1 - sky.dayWeight) * 1.25 + sky.rainWeight * 0.3);
       const common = treeCommon(sky, pheno);
+      const farShift = -sky.camPanNorm * width * 0.62;
+      const midShift = -sky.camPanNorm * width * 0.90;
+      const midCommon = { ...common, orbX: sky.orbX - midShift };
       const isNightSleep = sky.dayWeight <= 0.16;
 
+      ctx.save();
+      ctx.translate(farShift, 0);
       drawHorizonTreeline(horY, 16, 5.1, rgbCss(lerpRgb([12, 20, 22], [44, 72, 54], amb * 0.8)));
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(midShift, 0);
 
       const rGrad = ctx.createLinearGradient(0, horY, 0, bankY);
       rGrad.addColorStop(0, rgbCss(lerpRgb(sky.horRgb, [22, 52, 76], 0.35)));
       rGrad.addColorStop(1, rgbCss(lerpRgb([10, 22, 36], [18, 48, 72], amb)));
       ctx.fillStyle = rGrad;
-      ctx.fillRect(0, horY, width, bankY - horY + 10);
+      ctx.fillRect(-width * 0.85, horY, width * 2.7, bankY - horY + 10);
 
       drawAnimatedWaterSurface(horY, bankY, amb, sky, false);
-      drawWaterShimmer(ctx, sky.orbX, horY, bankY, tSec, sky);
+      drawWaterShimmer(ctx, sky.orbX - midShift, horY, bankY, tSec, sky);
 
       // 1) Draw river boat FIRST so it passes strictly BEHIND the bridge columns!
       const bt = boats[0];
@@ -6358,7 +6544,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (!prefersReducedMotion) {
           bt.x += dt * bt.dir * (bt.speed * 0.72);
           bt.phase += dt * 1.9;
-          if (bt.x > width + 110) bt.x = -110;
+          if (bt.x > width * 1.45) bt.x = -width * 0.45;
         }
         drawRealisticBoat(ctx, {
           type: 'chhoi',
@@ -6378,18 +6564,17 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
-      // 2) Concrete Bridge Abutments + Riprap Boulders + 3D Cutwater Masonry Piers standing firmly IN FRONT of river & boat!
+      // 2) Concrete Bridge Abutments + 3D Cutwater Masonry Piers standing firmly IN FRONT of river & boat across 360° span!
       const spans = 4;
       const spanW = width / spans;
       const pierCol = rgbCss(lerpRgb([16, 18, 22], [86, 88, 94], amb));
       const pierShade = rgbCss(lerpRgb([10, 12, 16], [52, 54, 62], amb));
       const pierCap = rgbCss(lerpRgb([22, 24, 28], [116, 118, 126], amb));
-      // Shoreline riprap masonry abutment flanks on left and right edges
       ctx.fillStyle = pierShade;
-      ctx.fillRect(0, deckY + 4, 24, bankY - deckY - 6);
-      ctx.fillRect(width - 24, deckY + 4, 24, bankY - deckY - 6);
+      ctx.fillRect(-width * 0.85, deckY + 4, 24, bankY - deckY - 6);
+      ctx.fillRect(width * 1.85 - 24, deckY + 4, 24, bankY - deckY - 6);
 
-      for (let i = 1; i < spans; i++) {
+      for (let i = -3; i <= spans + 3; i++) {
         const px = i * spanW;
         const pierBotY = bankY - 12;
         ctx.fillStyle = pierCap;
@@ -6407,14 +6592,14 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         ctx.stroke();
       }
 
-      // 3) Back 3D Steel Truss + Left Approach Railway Signal Post
-      const trussH = Math.min(height * 0.16, 88);
+      // 3) Back 3D Steel Truss + Off-edge Approach Railway Signal Post
+      const trussH = Math.min(height * 0.15, 82);
       const backSteel = rgbCss(lerpRgb([8, 12, 18], [42, 48, 58], amb));
       const steelCol = rgbCss(lerpRgb([14, 18, 24], [74, 82, 96], amb));
 
       ctx.strokeStyle = backSteel;
       ctx.lineWidth = 2.0;
-      for (let i = 0; i < spans; i++) {
+      for (let i = -3; i <= spans + 3; i++) {
         const x0 = i * spanW + 8;
         const x1 = (i + 1) * spanW + 8;
         const midY = deckY - 8 - trussH;
@@ -6426,8 +6611,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         ctx.stroke();
       }
 
-      // Left Railway Semaphore Signal Post with soft green/amber beacon
-      const sigX = width * 0.045;
+      const sigX = -width * 0.12;
       ctx.strokeStyle = steelCol;
       ctx.lineWidth = 2.6;
       ctx.beginPath();
@@ -6439,11 +6623,11 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       ctx.arc(sigX + 4, deckY - 46, 2.4, 0, Math.PI * 2);
       ctx.fill();
 
-      // Solid steel girder deck + railway sleepers
+      // Solid steel girder deck + railway sleepers across 360° span
       ctx.fillStyle = steelCol;
-      ctx.fillRect(0, deckY, width, 11);
+      ctx.fillRect(-width * 0.85, deckY, width * 2.7, 11);
       ctx.fillStyle = rgbCss(lerpRgb([10, 10, 12], [38, 32, 28], amb));
-      for (let sx = 0; sx < width; sx += 14) {
+      for (let sx = -width * 0.85; sx < width * 1.85; sx += 14) {
         ctx.fillRect(sx, deckY - 2, 7, 3);
       }
 
@@ -6454,13 +6638,13 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           bridgeTrainWait -= dt;
         } else {
           bridgeTrainX += dt * (rbCh % 2 === 0 ? 76 : 68);
-          if (bridgeTrainX > width + 220) {
-            bridgeTrainX = -480;
+          if (bridgeTrainX > width * 1.65) {
+            bridgeTrainX = -width * 0.65 - 380;
             bridgeTrainWait = 7.0 + (rbCh % 3) * 4.0;
           }
         }
       }
-      if (bridgeTrainX > -470 && bridgeTrainX < width + 200) {
+      if (bridgeTrainX > -width * 0.85 - 380 && bridgeTrainX < width * 1.65) {
         if (!prefersReducedMotion && bridgeTrainX > -290 && bridgeTrainX < width + 50) {
           stormAudio.triggerTrainRumbleTick(((bridgeTrainX + 160 - width * 0.5) / Math.max(320, width)) * 1.1);
         }
@@ -6484,7 +6668,6 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           for (let wi = 0; wi < 5; wi++) {
             ctx.fillRect(cx + 6 + wi * 12, trY + 5, 8, 6);
           }
-          // Subtle train window reflection shimmer in river water below at dusk/night
           if (lightGlow > 0.2) {
             ctx.fillStyle = `rgba(234, 196, 104, ${(0.06 * lightGlow).toFixed(2)})`;
             ctx.fillRect(cx + 6, bankY - 34, carW - 12, 24);
@@ -6505,8 +6688,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       }
 
-      // 5) Front 3D Trapezoidal Warren/Pratt Truss Chords, Verticals, Diagonals & Overhead Portal Bracing
-      for (let i = 0; i < spans; i++) {
+      // 5) Front 3D Trapezoidal Warren/Pratt Truss Chords, Verticals, Diagonals & Overhead Portal Bracing across 360° span
+      for (let i = -3; i <= spans + 3; i++) {
         const x0 = i * spanW;
         const x1 = (i + 1) * spanW;
         const p1x = x0 + spanW * 0.16;
@@ -6555,26 +6738,26 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         }
       }
 
-      // Lush shaded foreground embankment + 2 dense overlapping grass layers + riverbank reed clumps!
+      // Lush shaded foreground embankment + 3 dense overlapping grass layers + riverbank reed clumps across 360°!
       const bankGrad = ctx.createLinearGradient(0, bankY - 14, 0, height);
       bankGrad.addColorStop(0, rgbCss(lerpRgb([14, 24, 14], [48, 86, 36], amb)));
       bankGrad.addColorStop(1, rgbCss(lerpRgb([8, 14, 10], [26, 52, 22], amb)));
       ctx.fillStyle = bankGrad;
       ctx.beginPath();
-      ctx.moveTo(0, bankY);
-      ctx.quadraticCurveTo(width * 0.5, bankY - 14, width, bankY + 6);
-      ctx.lineTo(width, height);
-      ctx.lineTo(0, height);
+      ctx.moveTo(-width * 0.85, bankY + 4);
+      ctx.quadraticCurveTo(width * 0.5, bankY - 16, width * 1.85, bankY + 6);
+      ctx.lineTo(width * 1.85, height);
+      ctx.lineTo(-width * 0.85, height);
       ctx.closePath();
       ctx.fill();
 
       drawGrassTuftBand(
         ctx,
         width,
-        0,
-        width,
+        -width * 0.85,
+        width * 2.7,
         (gx) => bankY - 2 + Math.sin(gx * 0.008) * 6,
-        Math.min(200, Math.floor(width / 4.8)),
+        Math.min(360, Math.floor((width * 2.7) / 5.2)),
         9,
         18,
         9.4,
@@ -6590,10 +6773,10 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       drawGrassTuftBand(
         ctx,
         width,
-        0,
-        width,
+        -width * 0.85,
+        width * 2.7,
         (gx) => bankY + 10 + Math.sin(gx * 0.011 + 1.5) * 6,
-        Math.min(190, Math.floor(width / 5.0)),
+        Math.min(340, Math.floor((width * 2.7) / 5.4)),
         10,
         20,
         6.8,
@@ -6609,10 +6792,10 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       drawGrassTuftBand(
         ctx,
         width,
-        0,
-        width,
+        -width * 0.85,
+        width * 2.7,
         (gx) => bankY + 22 + Math.cos(gx * 0.009) * 7,
-        Math.min(180, Math.floor(width / 5.4)),
+        Math.min(320, Math.floor((width * 2.7) / 5.8)),
         11,
         22,
         4.1,
@@ -6626,22 +6809,24 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         sprigPack
       );
 
-      // Riverside wild reed/কাশবন clumps with volumetric plumes on left & right banks
+      // Riverside wild reed/কাশবন clumps across left, right, and panoramic wings
       const reedCols = Math.min(46, Math.floor(width / 20));
-      for (let i = 0; i < reedCols; i++) {
-        if (i > reedCols * 0.28 && i < reedCols * 0.72 && i % 2 === 1) continue;
+      const startReedI = -Math.floor(reedCols * 0.85);
+      const endReedI = Math.floor(reedCols * 1.85);
+      for (let i = startReedI; i < endReedI; i++) {
+        if (i > reedCols * 0.28 && i < reedCols * 0.72 && Math.abs(i) % 2 === 1) continue;
         const kx = (i + 0.5) * (width / reedCols);
-        const ky = bankY + 5 + (i % 3) * 5;
-        const w = sampleLocalWind(kx, width, tSec, sky.windFactor, sky.windSign, 1.3, i);
+        const ky = bankY + 5 + (Math.abs(i) % 3) * 5;
+        const w = sampleLocalWind(kx, width, tSec, sky.windFactor, sky.windSign, 1.3, Math.abs(i));
         const topX = kx + sky.windSign * w.bend * 18;
-        const topY = ky - (25 + (i % 4) * 8);
+        const topY = ky - (25 + (Math.abs(i) % 4) * 8);
         ctx.strokeStyle = rgbCss(lerpRgb([14, 28, 16], [56, 102, 42], amb), 0.9);
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(kx, ky + 6);
         ctx.quadraticCurveTo(kx + sky.windSign * w.bend * 5, (ky + topY) * 0.5, topX, topY);
         ctx.stroke();
-        if (pheno.autumnKashWeight > 0.1 || i % 2 === 0) {
+        if (pheno.autumnKashWeight > 0.1 || Math.abs(i) % 2 === 0) {
           for (let pt = -1; pt <= 1; pt++) {
             ctx.fillStyle = pt === 0 ? `rgba(248, 250, 252, ${(0.48 + amb * 0.44).toFixed(2)})` : `rgba(216, 224, 232, ${(0.38 + amb * 0.34).toFixed(2)})`;
             ctx.beginPath();
@@ -6662,8 +6847,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (!prefersReducedMotion && !trainPassing && !restingOnBank) {
           rbPed.xFrac += dt * rbPed.dir * (rbPed.speed * 0.7);
           rbPed.walkPhase += dt * (rbPed.speed * 170);
-          if (rbPed.xFrac > 1.06) rbPed.xFrac = -0.06;
-          if (rbPed.xFrac < -0.06) rbPed.xFrac = 1.06;
+          if (rbPed.xFrac > 1.25) rbPed.xFrac = -0.25;
+          if (rbPed.xFrac < -0.25) rbPed.xFrac = 1.25;
         }
         const px = rbPed.xFrac * width;
         const py = bankY + 24 + Math.sin(px * 0.008) * 6;
@@ -6696,8 +6881,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         if (!prefersReducedMotion && !trainPassing) {
           rbCompanion.xFrac += dt * rbCompanion.dir * (rbCompanion.speed * 0.62);
           rbCompanion.walkPhase += dt * (rbCompanion.speed * 155);
-          if (rbCompanion.xFrac > 1.06) rbCompanion.xFrac = -0.06;
-          if (rbCompanion.xFrac < -0.06) rbCompanion.xFrac = 1.06;
+          if (rbCompanion.xFrac > 1.25) rbCompanion.xFrac = -0.25;
+          if (rbCompanion.xFrac < -0.25) rbCompanion.xFrac = 1.25;
         }
         const cx2 = rbCompanion.xFrac * width;
         const cy2 = bankY + 18 + Math.sin(cx2 * 0.008) * 6;
@@ -6725,9 +6910,9 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         });
       }
 
-      const rbCap = Math.max(280, width * 0.40);
-      const rbLeftH = Math.min(height * 0.40, rbCap);
-      const rbRightH = Math.min(height * 0.36, rbCap * 0.92);
+      const rbCap = Math.max(255, width * 0.36);
+      const rbLeftH = Math.min(height * 0.34, rbCap);
+      const rbRightH = Math.min(height * 0.32, rbCap * 0.92);
       const rbNestSheltering = sky.rainWeight > 0.12 || sky.stormWeight > 0.25 || sky.dayWeight < 0.16;
       const rbNestFeeding = !rbNestSheltering && sky.twilight <= 0.18 && sky.dayWeight >= 0.46 && ((tSec * 0.048) % 1) >= 0.56 && ((tSec * 0.048) % 1) < 0.84;
       const rbRightSpecies: TreeSpecies =
@@ -6738,8 +6923,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
             : 'koroi';
 
       const rbLeftTree = drawLeafyBengalTree(ctx, {
-        ...common,
-        baseX: width * 0.08,
+        ...midCommon,
+        baseX: width * 0.10,
         baseY: height * 0.9,
         heightPx: rbLeftH,
         trunkW: 15,
@@ -6750,14 +6935,18 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           drawBirdNestWithChicks(ctx, c.x, c.y - 1, 'cup', 1.12, tSec, sky.dayWeight >= 0.16, rbNestFeeding, amb, sky.windFactor, sky.windSign);
         },
       });
-      const rbRightTree = drawLeafyBengalTree(ctx, { ...common, baseX: width * 0.92, baseY: height * 0.91, heightPx: rbRightH, trunkW: 13, seed: 9.1, species: rbRightSpecies, rootVariant: 'buttress' });
+      const rbRightTree = drawLeafyBengalTree(ctx, { ...midCommon, baseX: width * 0.89, baseY: height * 0.91, heightPx: rbRightH, trunkW: 13, seed: 9.1, species: rbRightSpecies, rootVariant: 'buttress' });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: -width * 0.38, baseY: height * 0.90, heightPx: rbRightH, trunkW: 13, seed: 13.4, species: rbRightSpecies, rootVariant: 'spread_right' });
+      drawLeafyBengalTree(ctx, { ...midCommon, baseX: width * 1.36, baseY: height * 0.90, heightPx: rbLeftH, trunkW: 14, seed: 19.2, species: 'mango', rootVariant: 'spread_left' });
+
+      ctx.restore();
 
       const rbPerches: Array<{ x: number; y: number; species?: BirdSpecies; face?: 1 | -1; exact?: boolean }> = [];
-      if (rbRightTree.perches[0]) rbPerches.push({ ...rbRightTree.perches[0], species: 'sparrow', exact: true });
-      if (rbLeftTree.perches[0]) rbPerches.push({ ...rbLeftTree.perches[0], species: 'doel', exact: true });
+      if (rbRightTree.perches[0]) rbPerches.push({ ...rbRightTree.perches[0], x: rbRightTree.perches[0].x + midShift, species: 'sparrow', exact: true });
+      if (rbLeftTree.perches[0]) rbPerches.push({ ...rbLeftTree.perches[0], x: rbLeftTree.perches[0].x + midShift, species: 'doel', exact: true });
       const rbNests: Array<{ x: number; y: number; species: BirdSpecies; style: 'cup' | 'weaver'; scale?: number; exact?: boolean; skipNestBody?: boolean }> = [];
       if (rbLeftTree.forkCrotches[0]) {
-        rbNests.push({ x: rbLeftTree.forkCrotches[0].x, y: rbLeftTree.forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 1.12, exact: true, skipNestBody: true });
+        rbNests.push({ x: rbLeftTree.forkCrotches[0].x + midShift, y: rbLeftTree.forkCrotches[0].y - 1, species: 'doel', style: 'cup', scale: 1.12, exact: true, skipNestBody: true });
       }
 
       renderSceneBirds(
@@ -6856,17 +7045,17 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       ctx.clearRect(0, 0, width + 4, height + 4);
 
       const sceneHorizonMap: Partial<Record<SceneId, number>> = {
-        mountain: 0.43,
-        river: 0.455,
-        teagarden: 0.475,
-        train: 0.50,
-        bus: 0.50,
-        haor: 0.525,
-        sea: 0.535,
-        village: 0.545,
-        railbridge: 0.56,
-        city: 0.61,
-        rooftop: 0.64,
+        mountain: 0.405,
+        river: 0.42,
+        teagarden: 0.445,
+        train: 0.465,
+        bus: 0.455,
+        haor: 0.50,
+        sea: 0.51,
+        village: 0.52,
+        railbridge: 0.525,
+        city: 0.545,
+        rooftop: 0.56,
       };
       const sky = renderAtmosphericSkyAndCelestials(
         ctx,
@@ -6890,7 +7079,8 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
           sunriseDecimal: tgt.sunriseDecimal,
           sunsetDecimal: tgt.sunsetDecimal,
           celestialProgress: celestial.progress,
-          horizonYRatio: sceneHorizonMap[tgt.sceneId] ?? 0.56,
+          horizonYRatio: sceneHorizonMap[tgt.sceneId] ?? 0.52,
+          tSec,
           onThunderTrigger: (intensity) => {
             if (tgt.hasThunder) {
               stormAudio.triggerThunder(intensity, 'distant');

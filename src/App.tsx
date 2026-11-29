@@ -26,6 +26,7 @@ import {
 import { AudioPlaybackSync, AudioPlayer } from './components/AudioPlayer';
 import { ChirkutBox } from './components/ChirkutBox';
 import { CoupleAuthModal } from './components/CoupleAuthModal';
+import { DanceStageOverlay } from './components/DanceStageOverlay';
 import { NatureScenesBackdrop } from './components/NatureScenesBackdrop';
 import { RainFloatingPhotos } from './components/RainFloatingPhotos';
 import { ScenePicker } from './components/ScenePicker';
@@ -92,6 +93,7 @@ export default function App() {
   const [cloudConfigured, setCloudConfigured] = useState(false);
   const [requestAllPhotosView, setRequestAllPhotosView] = useState(false);
   const [showStoryStream, setShowStoryStream] = useState(false);
+  const [showDanceStage, setShowDanceStage] = useState(false);
   const [showSongLyrics, setShowSongLyrics] = useState(false);
   const [lyricsMenuTrigger, setLyricsMenuTrigger] = useState(0);
   const lyricsLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -780,6 +782,45 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setShowDanceStage((v) => !v)}
+            title={showDanceStage ? 'ডান্স মোড বন্ধ করুন' : 'ডান্স মোড চালু করুন'}
+            aria-label={showDanceStage ? 'ডান্স মোড বন্ধ করুন' : 'ডান্স মোড চালু করুন'}
+            aria-pressed={showDanceStage}
+            className={`relative inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-xl backdrop-blur-md transition-all focus-visible:outline-2 focus-visible:outline-rose-300 min-[375px]:h-7 min-[375px]:w-7 sm:h-9 sm:w-9 ${
+              showDanceStage
+                ? 'border border-rose-300/50 bg-rose-400/22 text-rose-100 shadow-[0_0_12px_rgba(251,113,133,0.25)] hover:bg-rose-400/32'
+                : 'border border-white/15 bg-black/50 text-slate-400 hover:bg-white/15 hover:text-slate-200'
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="h-3.5 w-3.5 sm:h-4 sm:w-4"
+            >
+              <circle cx="8" cy="5.5" r="1.7" />
+              <circle cx="16.5" cy="5.5" r="1.7" />
+              <path d="M5.5 11.5 8 8.5l2.8 2.2 2.2-1.2" />
+              <path d="M8 8.5v5.2l-2.3 5.3" />
+              <path d="M8 13.7 10.6 19" />
+              <path d="M13.5 10.8 16.5 8.5l2.7 2.8" />
+              <path d="M16.5 8.5l-.4 4.8-2.6 5.7" />
+              <path d="M16.1 13.3 19.2 19" />
+            </svg>
+            {!showDanceStage && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute h-5 w-[1.5px] rotate-45 rounded-full bg-current"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
             data-lyrics-menu-trigger="true"
             onPointerDown={(e) => {
               if (e.button === 0 || e.pointerType === 'touch') {
@@ -1028,7 +1069,7 @@ export default function App() {
       </header>
 
       {/* Live Weather Readout + Default Rajshahi / Current GPS Location Switch */}
-      {isWeatherMode && !isBirthdayMode && (
+      {isWeatherMode && !isBirthdayMode && !showDanceStage && (
         <div
           aria-live="polite"
           className="pointer-events-auto fixed left-2.5 top-12 z-30 flex max-w-[calc(100vw-20px)] flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-[10.5px] font-medium leading-snug text-white/95 drop-shadow-md sm:left-6 sm:top-14 sm:text-xs"
@@ -1149,9 +1190,16 @@ export default function App() {
         </div>
       )}
 
+      {/* AI Music-Synced Boy & Girl Dance Stage (shown when toggled from top-right icon) */}
+      <DanceStageOverlay
+        isVisible={showDanceStage}
+        playback={playbackSync}
+        dayWeight={weather.isDay ? 1 : 0.15}
+      />
+
       {/* Floating Upper-Sky Song Lyrics across Page 1 & Page 2 */}
       <SkySongLyrics
-        isVisible={showSongLyrics}
+        isVisible={showSongLyrics && !showDanceStage}
         isWeatherMode={isWeatherMode}
         isBirthdayMode={isBirthdayMode}
         playback={playbackSync}
@@ -1160,28 +1208,30 @@ export default function App() {
       />
 
       {/* Mobile-Friendly Continuous Auto-Scroll + Manual Touch/Wheel Scroll Story */}
-      <main
-        className={`pointer-events-none relative z-20 mx-auto flex h-[calc(100dvh-48px)] max-w-7xl items-stretch justify-center px-2.5 pb-12 sm:h-[calc(100dvh-56px)] sm:px-6 lg:justify-end lg:pb-10 ${
-          isWeatherMode && !isBirthdayMode ? 'pt-24 sm:pt-14 lg:pt-0' : ''
-        }`}
-      >
-        <SinglePageStoryStream
-          isBirthdayMode={isBirthdayMode}
-          isWeatherMode={isWeatherMode}
-          isVisible={showStoryStream}
-          edition={birthdayEdition}
-          weather={weather}
-          relationshipType={relationshipType}
-          isAuthLoading={!authReady || workspaceLoading}
-        />
-      </main>
+      {!showDanceStage && (
+        <main
+          className={`pointer-events-none relative z-20 mx-auto flex h-[calc(100dvh-48px)] max-w-7xl items-stretch justify-center px-2.5 pb-12 sm:h-[calc(100dvh-56px)] sm:px-6 lg:justify-end lg:pb-10 ${
+            isWeatherMode && !isBirthdayMode ? 'pt-24 sm:pt-14 lg:pt-0' : ''
+          }`}
+        >
+          <SinglePageStoryStream
+            isBirthdayMode={isBirthdayMode}
+            isWeatherMode={isWeatherMode}
+            isVisible={showStoryStream}
+            edition={birthdayEdition}
+            weather={weather}
+            relationshipType={relationshipType}
+            isAuthLoading={!authReady || workspaceLoading}
+          />
+        </main>
+      )}
 
       {/* Wind-Drifting Nameless Blurred Photos + Password-Protected All-Photos Viewer */}
       <RainFloatingPhotos
         photos={photos}
         requestAllPhotosView={requestAllPhotosView}
         onCloseAllPhotosView={() => setRequestAllPhotosView(false)}
-        showFloatingPhotos={showFloatingPhotos}
+        showFloatingPhotos={showFloatingPhotos && !showDanceStage}
         cloudConfigured={cloudConfigured}
         totalCloudBytes={cloudMedia.totalBytes}
         activeBoxId={activeBoxId}
@@ -1190,7 +1240,7 @@ export default function App() {
         </>
       )}
 
-      {!isVoiceChatMode && (
+      {!isVoiceChatMode && !showDanceStage && (
         <>
           {/* Independent Bottom-Left Chirkut Box & Scene Picker */}
           <div className="fixed bottom-2.5 left-2.5 z-30 flex items-center gap-1.5 sm:bottom-4 sm:left-6">

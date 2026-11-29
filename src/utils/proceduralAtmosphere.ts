@@ -1187,6 +1187,11 @@ export function drawGrassTuftBand(
   ctx.restore();
 }
 
+export function computeAutoCamPanNorm(celestialProgress: number, tSec: number): number {
+  const celestialAzimuthNorm = (celestialProgress - 0.5) * 1.12;
+  return celestialAzimuthNorm * 0.58 + Math.sin(tSec * 0.085) * 0.065;
+}
+
 export interface AtmosphericSkyContext {
   dayWeight: number;
   twilight: number;
@@ -1205,6 +1210,7 @@ export interface AtmosphericSkyContext {
   windSign: number;
   orbX: number;
   orbY: number;
+  camPanNorm: number;
   topRgb: RGB;
   midRgb: RGB;
   horRgb: RGB;
@@ -1322,6 +1328,8 @@ export function renderAtmosphericSkyAndCelestials(
     celestialProgress: number;
     onThunderTrigger?: (intensity: number) => void;
     horizonYRatio?: number;
+    tSec?: number;
+    camPanNorm?: number;
   }
 ): AtmosphericSkyContext {
   const {
@@ -1341,10 +1349,17 @@ export function renderAtmosphericSkyAndCelestials(
     celestialProgress,
     onThunderTrigger,
     horizonYRatio = 0.835,
+    tSec,
   } = params;
 
-  const orbX = width * (0.08 + celestialProgress * 0.84);
+  const timeSec = tSec ?? tick / 60;
+  const camPanNorm =
+    params.camPanNorm ??
+    (prefersReducedMotion ? (celestialProgress - 0.5) * 1.12 * 0.58 : computeAutoCamPanNorm(celestialProgress, timeSec));
+  const celestialAzimuthNorm = (celestialProgress - 0.5) * 1.12;
+  const orbX = width * (0.5 + celestialAzimuthNorm - camPanNorm);
   const orbY = height * (horizonYRatio - Math.sin(celestialProgress * Math.PI) * (horizonYRatio - 0.14));
+  const skyShift = -camPanNorm * width * 0.42;
 
   const driftMag = 0.22 + windKmh * 0.028 + rainWeight * 0.25 + stormWeight * 0.65;
   const driftPx = windSign * Math.min(1.65, driftMag);
@@ -1370,6 +1385,11 @@ export function renderAtmosphericSkyAndCelestials(
     if (pools.cloudScrollLow < 0) pools.cloudScrollLow += lowTileW;
   }
 
+  const wrapCloud = (val: number, tileW: number) => ((val % tileW) + tileW) % tileW;
+  const effScrollHigh = wrapCloud(pools.cloudScrollHigh + skyShift * 0.38, highTileW);
+  const effScrollMid = wrapCloud(pools.cloudScrollMid + skyShift * 0.62, midTileW);
+  const effScrollLow = wrapCloud(pools.cloudScrollLow + skyShift * 0.85, lowTileW);
+
   const cloudBase = Math.max(0, effectiveCloud - 0.04) / 0.96;
   const highAlpha = Math.min(0.84, Math.pow(cloudBase, 0.88) * 0.72) * (1 - fogWeight * 0.7);
   const midAlpha =
@@ -1380,8 +1400,8 @@ export function renderAtmosphericSkyAndCelestials(
     (1 - fogWeight * 0.64);
 
   const sampleSunCloud = (ox: number, oy: number) => {
-    const l = sampleBankAlpha(pools.bankLow.grid, ox, oy, pools.cloudScrollLow, lowTileW, lowY, lowH);
-    const m = sampleBankAlpha(pools.bankMid.grid, ox, oy, pools.cloudScrollMid, midTileW, midY, midH);
+    const l = sampleBankAlpha(pools.bankLow.grid, ox, oy, effScrollLow, lowTileW, lowY, lowH);
+    const m = sampleBankAlpha(pools.bankMid.grid, ox, oy, effScrollMid, midTileW, midY, midH);
     return Math.min(1, l * lowAlpha * 1.35 + m * midAlpha * 0.95);
   };
 
@@ -1481,7 +1501,7 @@ export function renderAtmosphericSkyAndCelestials(
     const horizGlowPower =
       twilight * (1 - rainWeight * 0.72) * (1 - fogWeight * 0.65) * (1 - stormWeight * 0.8);
     if (horizGlowPower > 0.02) {
-      const horizonSunX = dawnF >= sunsetF ? width * 0.09 : width * 0.91;
+      const horizonSunX = orbX;
       const horizonSunY = height * horizonYRatio;
       const hg = ctx.createRadialGradient(
         horizonSunX,
@@ -1549,11 +1569,13 @@ export function renderAtmosphericSkyAndCelestials(
   const nightVis = 1 - dayWeight;
   if (nightVis > 0.05 && fogWeight < 0.7) {
     const starVis = nightVis * Math.max(0.1, 1 - effectiveCloud * 0.78 - rainWeight * 0.85);
+    const starSpan = Math.max(width, 320);
     for (const s of pools.starGlints) {
       const a = (0.25 + 0.55 * (0.5 + 0.5 * Math.sin(tick * s.speed + s.phase))) * starVis;
       if (a <= 0.015) continue;
+      const sx = (((s.x + skyShift * 0.45) % starSpan) + starSpan) % starSpan;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.arc(sx, s.y, s.r, 0, Math.PI * 2);
       ctx.fillStyle = `rgba(248, 250, 252, ${a.toFixed(3)})`;
       ctx.fill();
     }
@@ -1571,9 +1593,9 @@ export function renderAtmosphericSkyAndCelestials(
       if (pools.shootingStar) {
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(pools.shootingStar.x, pools.shootingStar.y);
+        ctx.moveTo(pools.shootingStar.x + skyShift * 0.45, pools.shootingStar.y);
         ctx.lineTo(
-          pools.shootingStar.x - pools.shootingStar.vx * 8,
+          pools.shootingStar.x + skyShift * 0.45 - pools.shootingStar.vx * 8,
           pools.shootingStar.y - pools.shootingStar.vy * 8
         );
         ctx.strokeStyle = `rgba(224, 242, 254, ${(pools.shootingStar.alpha * nightVis).toFixed(3)})`;
@@ -1708,9 +1730,9 @@ export function renderAtmosphericSkyAndCelestials(
     ctx.restore();
   };
 
-  drawBank(pools.bankHigh, highTileW, pools.cloudScrollHigh, highY, highH, highAlpha);
-  drawBank(pools.bankMid, midTileW, pools.cloudScrollMid, midY, midH, midAlpha);
-  drawBank(pools.bankLow, lowTileW, pools.cloudScrollLow, lowY, lowH, lowAlpha);
+  drawBank(pools.bankHigh, highTileW, effScrollHigh, highY, highH, highAlpha);
+  drawBank(pools.bankMid, midTileW, effScrollMid, midY, midH, midAlpha);
+  drawBank(pools.bankLow, lowTileW, effScrollLow, lowY, lowH, lowAlpha);
 
   // Soft feathered Crepuscular Light Shafts radiating gently beyond cloud breaks (no sharp cone cutting across sun)
   const isSunActive = dayWeight >= 0.45;
@@ -1779,6 +1801,7 @@ export function renderAtmosphericSkyAndCelestials(
     windSign,
     orbX,
     orbY,
+    camPanNorm,
     topRgb,
     midRgb,
     horRgb,

@@ -6,6 +6,7 @@ import {
   getDhakaHourDecimal,
   WeatherMood,
 } from '../utils/rajshahiWeather';
+import { computeAutoCamPanNorm } from '../utils/proceduralAtmosphere';
 import { stormAudio } from '../utils/stormAudio';
 
 /** Deterministic tileable 2D value noise for seamless horizon-perspective clouds */
@@ -1439,6 +1440,8 @@ export function StormyBoyBackdrop({
 
     // 3. Lush Multi-Depth Bengal Treeline: Mid-ground hazy groves + 7 Palms + 10 Articulated Leafy Trees + Foreground Reeds
     const midTrees = [
+      { xRatio: -0.44, scale: 0.62, lean: -0.05, seed: 11.4, freqMult: 0.91 },
+      { xRatio: -0.32, scale: 0.56, lean: 0.04, seed: 12.6, freqMult: 1.09 },
       { xRatio: 0.08, scale: 0.62, lean: 0.05, seed: 1.1, freqMult: 0.85 },
       { xRatio: 0.18, scale: 0.56, lean: -0.04, seed: 2.4, freqMult: 1.12 },
       { xRatio: 0.31, scale: 0.52, lean: 0.03, seed: 3.7, freqMult: 0.74 },
@@ -1447,9 +1450,13 @@ export function StormyBoyBackdrop({
       { xRatio: 0.71, scale: 0.54, lean: -0.05, seed: 7.8, freqMult: 1.18 },
       { xRatio: 0.84, scale: 0.58, lean: 0.06, seed: 8.9, freqMult: 0.79 },
       { xRatio: 0.95, scale: 0.64, lean: -0.06, seed: 10.2, freqMult: 1.04 },
+      { xRatio: 1.33, scale: 0.57, lean: 0.05, seed: 13.8, freqMult: 0.88 },
+      { xRatio: 1.46, scale: 0.63, lean: -0.05, seed: 14.9, freqMult: 1.14 },
     ];
 
     const palmTrees = [
+      { xRatio: -0.42, heightRatio: 0.33, lean: 0.14, fronds: 11, seed: 12.3, freqMult: 0.84 },
+      { xRatio: -0.31, heightRatio: 0.28, lean: -0.12, fronds: 10, seed: 13.7, freqMult: 1.11 },
       { xRatio: 0.04, heightRatio: 0.31, lean: 0.14, fronds: 11, seed: 0.9, freqMult: 0.76 },
       { xRatio: 0.14, heightRatio: 0.36, lean: 0.17, fronds: 12, seed: 2.1, freqMult: 1.08 },
       { xRatio: 0.27, heightRatio: 0.25, lean: -0.11, fronds: 10, seed: 3.4, freqMult: 1.24 },
@@ -1457,9 +1464,26 @@ export function StormyBoyBackdrop({
       { xRatio: 0.64, heightRatio: 0.21, lean: -0.09, fronds: 9, seed: 6.2, freqMult: 1.19 },
       { xRatio: 0.75, heightRatio: 0.27, lean: 0.13, fronds: 10, seed: 7.5, freqMult: 0.82 },
       { xRatio: 0.88, heightRatio: 0.37, lean: -0.18, fronds: 12, seed: 9.1, freqMult: 1.03 },
+      { xRatio: 1.32, heightRatio: 0.30, lean: 0.13, fronds: 10, seed: 14.4, freqMult: 0.92 },
+      { xRatio: 1.45, heightRatio: 0.35, lean: -0.16, fronds: 11, seed: 15.8, freqMult: 1.06 },
     ];
 
     const leafyTrees = [
+      {
+        xRatio: -0.45, scale: 1.02, lean: -0.07, seed: 12.9, freqMult: 0.86,
+        limbs: [
+          { ang: -1.88, len: 0.52, freqMult: 0.95, twigs: [-0.44, 0.04, 0.48] },
+          { ang: -1.46, len: 0.6, freqMult: 1.12, twigs: [-0.48, 0.0, 0.46] },
+          { ang: -1.08, len: 0.48, freqMult: 0.84, twigs: [-0.4, 0.12, 0.52] },
+        ],
+      },
+      {
+        xRatio: -0.34, scale: 0.82, lean: 0.05, seed: 14.1, freqMult: 1.15,
+        limbs: [
+          { ang: -1.9, len: 0.48, freqMult: 1.08, twigs: [-0.4, 0.08, 0.46] },
+          { ang: -1.48, len: 0.56, freqMult: 0.88, twigs: [-0.44, 0.02, 0.44] },
+        ],
+      },
       {
         xRatio: 0.02, scale: 1.06, lean: 0.08, seed: 0.4, freqMult: 0.74,
         limbs: [
@@ -1536,10 +1560,25 @@ export function StormyBoyBackdrop({
           { ang: -1.2, len: 0.48, freqMult: 0.8, twigs: [-0.42, 0.1, 0.52] },
         ],
       },
+      {
+        xRatio: 1.35, scale: 0.86, lean: -0.05, seed: 15.2, freqMult: 0.92,
+        limbs: [
+          { ang: -1.92, len: 0.5, freqMult: 1.04, twigs: [-0.42, 0.04, 0.46] },
+          { ang: -1.5, len: 0.58, freqMult: 0.88, twigs: [-0.46, 0.02, 0.46] },
+        ],
+      },
+      {
+        xRatio: 1.48, scale: 1.05, lean: 0.07, seed: 16.4, freqMult: 1.13,
+        limbs: [
+          { ang: -1.9, len: 0.52, freqMult: 0.91, twigs: [-0.44, 0.03, 0.48] },
+          { ang: -1.52, len: 0.6, freqMult: 1.18, twigs: [-0.46, 0.0, 0.48] },
+          { ang: -1.16, len: 0.48, freqMult: 0.85, twigs: [-0.4, 0.12, 0.5] },
+        ],
+      },
     ];
 
-    const reeds = Array.from({ length: 68 }, (_, i) => ({
-      xRatio: (i + 0.5) / 68 + ((i % 3) - 1) * 0.005,
+    const reeds = Array.from({ length: 120 }, (_, i) => ({
+      xRatio: -0.65 + ((i + 0.5) / 120) * 2.3 + ((i % 3) - 1) * 0.004,
       h: 22 + ((i * 17) % 34),
       lean: ((i % 7) - 3) * 0.07,
       seed: i * 1.37,
@@ -2607,9 +2646,16 @@ export function StormyBoyBackdrop({
         sunsetDecimal: tgt.sunsetDecimal,
         timezone: tgt.timezone,
       });
-      // True horizon-to-horizon arc: rises over eastern horizon treeline and lingers visibly through canopy gaps until true sunset (y=0.775)
-      const orbX = width * (0.08 + celestial.progress * 0.84);
-      const orbY = height * (0.775 - Math.sin(celestial.progress * Math.PI) * 0.635);
+      // Automatic 360° 3D camera rotation tracking the Sun/Moon + gentle continuous 3D orbital breath
+      const camPanNorm = prefersReducedMotion
+        ? (celestial.progress - 0.5) * 1.12 * 0.58
+        : computeAutoCamPanNorm(celestial.progress, tSec);
+      const orbX = width * (0.5 + (celestial.progress - 0.5) * 1.12 - camPanNorm);
+      const orbY = height * (0.695 - Math.sin(celestial.progress * Math.PI) * 0.555);
+      const skyShift = -camPanNorm * width * 0.42;
+      const farShift = -camPanNorm * width * 0.62;
+      const midShift = -camPanNorm * width * 0.90;
+      const fgShift = -camPanNorm * width * 1.12;
 
       const driftMag =
         0.22 + sim.windKmh * 0.028 + sim.rainWeight * 0.25 + sim.stormWeight * 0.65;
@@ -2645,6 +2691,11 @@ export function StormyBoyBackdrop({
         if (cloudScrollLow < 0) cloudScrollLow += lowTileW;
       }
 
+      const wrapScroll = (val: number, tileW: number) => ((val % tileW) + tileW) % tileW;
+      const renderScrollHigh = wrapScroll(cloudScrollHigh + skyShift * 0.38, highTileW);
+      const renderScrollMid = wrapScroll(cloudScrollMid + skyShift * 0.62, midTileW);
+      const renderScrollLow = wrapScroll(cloudScrollLow + skyShift * 0.85, lowTileW);
+
       // True 0% -> 100% live cloud cover scaling (clear sky at <=5%, scattered at 25-50%, overcast at 80-100%)
       const cloudBase = Math.max(0, effectiveCloud - 0.04) / 0.96;
       const highAlpha = Math.min(0.84, Math.pow(cloudBase, 0.88) * 0.72) * (1 - sim.fogWeight * 0.7);
@@ -2657,8 +2708,8 @@ export function StormyBoyBackdrop({
 
       // Multi-point neighborhood sampling across Mid & Low clouds right over (orbX, orbY)
       const sampleSunCloud = (ox: number, oy: number) => {
-        const l = sampleBankAlpha(bankLow.grid, ox, oy, cloudScrollLow, lowTileW, lowY, lowH);
-        const m = sampleBankAlpha(bankMid.grid, ox, oy, cloudScrollMid, midTileW, midY, midH);
+        const l = sampleBankAlpha(bankLow.grid, ox, oy, renderScrollLow, lowTileW, lowY, lowH);
+        const m = sampleBankAlpha(bankMid.grid, ox, oy, renderScrollMid, midTileW, midY, midH);
         return Math.min(1, l * lowAlpha * 1.35 + m * midAlpha * 0.95);
       };
 
@@ -2761,7 +2812,7 @@ export function StormyBoyBackdrop({
       if (twilight > 0.03 && sim.stormWeight < 0.8 && sim.fogWeight < 0.75) {
         const horizGlowPower = twilight * (1 - sim.rainWeight * 0.72) * (1 - sim.fogWeight * 0.65) * (1 - sim.stormWeight * 0.8);
         if (horizGlowPower > 0.02) {
-          const horizonSunX = dawnF >= sunsetF ? width * 0.09 : width * 0.91;
+          const horizonSunX = orbX;
           const horizonSunY = height * 0.835;
           const hg = ctx.createRadialGradient(
             horizonSunX,
@@ -2828,15 +2879,16 @@ export function StormyBoyBackdrop({
         }
       }
 
-      // 2. Night Stars & Occasional Shooting Star
+      // 2. Night Stars & Occasional Shooting Star (wrapped with 3D sky parallax)
       const nightVis = 1 - sim.dayWeight;
       if (nightVis > 0.05 && sim.fogWeight < 0.7) {
         const starVis = nightVis * Math.max(0.1, 1 - effectiveCloud * 0.78 - sim.rainWeight * 0.85);
         for (const s of starGlints) {
           const a = (0.25 + 0.55 * (0.5 + 0.5 * Math.sin(tick * s.speed + s.phase))) * starVis;
           if (a <= 0.015) continue;
+          const sxPos = (((s.x + skyShift * 0.45) % width) + width) % width;
           ctx.beginPath();
-          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.arc(sxPos, s.y, s.r, 0, Math.PI * 2);
           ctx.fillStyle = `rgba(248, 250, 252, ${a.toFixed(3)})`;
           ctx.fill();
         }
@@ -2852,10 +2904,11 @@ export function StormyBoyBackdrop({
             nextMeteorTick = tick + 220 + Math.floor(Math.random() * 200);
           }
           if (shootingStar) {
+            const msx = shootingStar.x + skyShift * 0.45;
             ctx.save();
             ctx.beginPath();
-            ctx.moveTo(shootingStar.x, shootingStar.y);
-            ctx.lineTo(shootingStar.x - shootingStar.vx * 8, shootingStar.y - shootingStar.vy * 8);
+            ctx.moveTo(msx, shootingStar.y);
+            ctx.lineTo(msx - shootingStar.vx * 8, shootingStar.y - shootingStar.vy * 8);
             ctx.strokeStyle = `rgba(224, 242, 254, ${(shootingStar.alpha * nightVis).toFixed(3)})`;
             ctx.lineWidth = 1.5;
             ctx.stroke();
@@ -3012,9 +3065,9 @@ export function StormyBoyBackdrop({
       };
 
       ctx.save();
-      drawCloudBankLayer(bankHigh, cloudScrollHigh, highTileW, highY, highH, highAlpha);
-      drawCloudBankLayer(bankMid, cloudScrollMid, midTileW, midY, midH, midAlpha);
-      drawCloudBankLayer(bankLow, cloudScrollLow, lowTileW, lowY, lowH, lowAlpha);
+      drawCloudBankLayer(bankHigh, renderScrollHigh, highTileW, highY, highH, highAlpha);
+      drawCloudBankLayer(bankMid, renderScrollMid, midTileW, midY, midH, midAlpha);
+      drawCloudBankLayer(bankLow, renderScrollLow, lowTileW, lowY, lowH, lowAlpha);
       ctx.restore();
 
       // 4b. Thunderstorm Lightning ONLY when live city weather has actual thunderstorm (WMO >= 95)
@@ -3171,26 +3224,29 @@ export function StormyBoyBackdrop({
         (1 - sim.rainWeight * 0.84) *
         (1 - sim.fogWeight * 0.85);
 
-      // 7. Far Horizon Atmospheric Grove Ridge (lit directionally from orbX/orbY)
+      // 7. Far Horizon Atmospheric Grove Ridge (360° 3D parallax shifted by farShift, lit directionally from farOrbX/orbY)
+      const farOrbX = orbX - farShift;
+      ctx.save();
+      ctx.translate(farShift, 0);
       if (nightVis > 0.08) {
         // 7a. Ultra-distant nocturnal forest line stretching far into the horizon
         const ultraDeepBaseY = height * 0.785;
         const ultraDeepLit = lerpRgb([14, 26, 42], horRgb, 0.52);
         const ultraDeepShade = lerpRgb([6, 12, 20], horRgb, 0.25);
-        const ultraGrad = ctx.createRadialGradient(orbX, ultraDeepBaseY - 25, 20, orbX, ultraDeepBaseY, width * 0.78);
+        const ultraGrad = ctx.createRadialGradient(farOrbX, ultraDeepBaseY - 25, 20, farOrbX, ultraDeepBaseY, width * 0.78);
         ultraGrad.addColorStop(0, rgbCss(ultraDeepLit, 0.68 * nightVis));
         ultraGrad.addColorStop(1, rgbCss(ultraDeepShade, 0.72 * nightVis));
         ctx.fillStyle = ultraGrad;
         ctx.beginPath();
-        ctx.moveTo(0, height);
-        for (let x = 0; x <= width + 36; x += 18) {
+        ctx.moveTo(-width * 0.85, height);
+        for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 18) {
           const deepCrowns =
             Math.sin(x * 0.007 + 1.2) * 22 +
             Math.sin(x * 0.021 + 0.4) * 11 +
             Math.sin(x * 0.052) * 5;
           ctx.lineTo(x, ultraDeepBaseY - Math.max(0, deepCrowns));
         }
-        ctx.lineTo(width, height);
+        ctx.lineTo(width * 1.85 + 24, height);
         ctx.closePath();
         ctx.fill();
 
@@ -3198,40 +3254,45 @@ export function StormyBoyBackdrop({
         const midDeepBaseY = height * 0.825;
         const midDeepLit = lerpRgb([18, 32, 46], horRgb, 0.44);
         const midDeepShade = lerpRgb([8, 16, 24], horRgb, 0.22);
-        const midRidgeGrad = ctx.createRadialGradient(orbX, midDeepBaseY - 15, 16, orbX, midDeepBaseY, width * 0.72);
+        const midRidgeGrad = ctx.createRadialGradient(farOrbX, midDeepBaseY - 15, 16, farOrbX, midDeepBaseY, width * 0.72);
         midRidgeGrad.addColorStop(0, rgbCss(midDeepLit, 0.8 * nightVis));
         midRidgeGrad.addColorStop(1, rgbCss(midDeepShade, 0.84 * nightVis));
         ctx.fillStyle = midRidgeGrad;
         ctx.beginPath();
-        ctx.moveTo(0, height);
-        for (let x = 0; x <= width + 36; x += 16) {
+        ctx.moveTo(-width * 0.85, height);
+        for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 16) {
           const groveCrowns =
             Math.sin(x * 0.009 + 2.7) * 18 +
             Math.sin(x * 0.031 + 1.1) * 9 +
             Math.cos(x * 0.068) * 4;
           ctx.lineTo(x, midDeepBaseY - Math.max(0, groveCrowns));
         }
-        ctx.lineTo(width, height);
+        ctx.lineTo(width * 1.85 + 24, height);
         ctx.closePath();
         ctx.fill();
 
         // Directional moonlit silver sheen stronger near orbX side of night ridge
         if (effectiveMoonVis > 0.12) {
-          const moonRimGrad = ctx.createRadialGradient(orbX, midDeepBaseY, 10, orbX, midDeepBaseY, width * 0.65);
+          const moonRimGrad = ctx.createRadialGradient(farOrbX, midDeepBaseY, 10, farOrbX, midDeepBaseY, width * 0.65);
           moonRimGrad.addColorStop(0, `rgba(220, 234, 255, ${(0.24 * effectiveMoonVis * nightVis).toFixed(3)})`);
           moonRimGrad.addColorStop(0.6, `rgba(180, 204, 236, ${(0.1 * effectiveMoonVis * nightVis).toFixed(3)})`);
           moonRimGrad.addColorStop(1, 'rgba(148, 174, 206, 0.02)');
           ctx.strokeStyle = moonRimGrad;
           ctx.lineWidth = 1.2;
           ctx.beginPath();
-          for (let x = 0; x <= width + 36; x += 16) {
+          let started = false;
+          for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 16) {
             const groveCrowns =
               Math.sin(x * 0.009 + 2.7) * 18 +
               Math.sin(x * 0.031 + 1.1) * 9 +
               Math.cos(x * 0.068) * 4;
             const gy = midDeepBaseY - Math.max(0, groveCrowns);
-            if (x === 0) ctx.moveTo(x, gy);
-            else ctx.lineTo(x, gy);
+            if (!started) {
+              ctx.moveTo(x, gy);
+              started = true;
+            } else {
+              ctx.lineTo(x, gy);
+            }
           }
           ctx.stroke();
         }
@@ -3250,27 +3311,27 @@ export function StormyBoyBackdrop({
         Math.max(sunlightFactor * 0.65, effectiveMoonVis * 0.35)
       );
       const farShadeSide = lerpRgb(farColor, [12, 20, 26], Math.max(sunlightFactor * 0.38, effectiveMoonVis * 0.25));
-      const farRidgeGrad = ctx.createRadialGradient(orbX, farBaseY - 12, 18, orbX, farBaseY, width * 0.72);
+      const farRidgeGrad = ctx.createRadialGradient(farOrbX, farBaseY - 12, 18, farOrbX, farBaseY, width * 0.72);
       farRidgeGrad.addColorStop(0, rgbCss(farLitSide, 0.88));
       farRidgeGrad.addColorStop(1, rgbCss(farShadeSide, 0.90));
       ctx.fillStyle = farRidgeGrad;
       ctx.beginPath();
-      ctx.moveTo(0, height);
-      for (let x = 0; x <= width + 32; x += 24) {
+      ctx.moveTo(-width * 0.85, height);
+      for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 24) {
         const ridge =
           Math.sin(x * 0.0085 + 0.5) * 16 +
           Math.sin(x * 0.023 + 1.8) * 9 +
           Math.cos(x * 0.055) * 5;
         ctx.lineTo(x, farBaseY - Math.max(0, ridge));
       }
-      ctx.lineTo(width, height);
+      ctx.lineTo(width * 1.85 + 24, height);
       ctx.closePath();
       ctx.fill();
 
       // Sunlit/moonlit distant jungle canopy rim
       if (sunlightFactor > 0.14 || effectiveMoonVis > 0.18) {
         const farRimA = sunlightFactor > 0.14 ? 0.24 * sunlightFactor : 0.16 * effectiveMoonVis;
-        const farRimGrad = ctx.createRadialGradient(orbX, farBaseY, 10, orbX, farBaseY, width * 0.6);
+        const farRimGrad = ctx.createRadialGradient(farOrbX, farBaseY, 10, farOrbX, farBaseY, width * 0.6);
         farRimGrad.addColorStop(
           0,
           sunlightFactor > 0.14
@@ -3281,19 +3342,28 @@ export function StormyBoyBackdrop({
         ctx.strokeStyle = farRimGrad;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        for (let x = 0; x <= width + 32; x += 24) {
+        let farRimStarted = false;
+        for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 24) {
           const ridge =
             Math.sin(x * 0.0085 + 0.5) * 16 +
             Math.sin(x * 0.023 + 1.8) * 9 +
             Math.cos(x * 0.055) * 5;
           const ry = farBaseY - Math.max(0, ridge);
-          if (x === 0) ctx.moveTo(x, ry);
-          else ctx.lineTo(x, ry);
+          if (!farRimStarted) {
+            ctx.moveTo(x, ry);
+            farRimStarted = true;
+          } else {
+            ctx.lineTo(x, ry);
+          }
         }
         ctx.stroke();
       }
+      ctx.restore();
 
-      // 7b. Mid-Distance Lush Hazy Village Trees (directional sunlit & moonlit crown illumination)
+      // 7b. Mid-Distance Lush Hazy Village Trees (360° 3D parallax midShift + solar illumination)
+      const midOrbX = orbX - midShift;
+      ctx.save();
+      ctx.translate(midShift, 0);
       const midBarkCss = rgbCss(lerpRgb(farColor, [24, 34, 34], 0.45), 0.88);
       const midSunBarkCss =
         sunlightFactor > 0.14
@@ -3313,7 +3383,7 @@ export function StormyBoyBackdrop({
         const flex = windSign * Math.min(0.13, mWind.bend * 0.088);
         const mTopX = mx + Math.sin(mt.lean + flex) * mLen;
         const mTopY = my - Math.cos(mt.lean + flex) * mLen;
-        const mToSunX = orbX - mTopX;
+        const mToSunX = midOrbX - mTopX;
         const mToSunY = orbY - mTopY;
         const mToSunMag = Math.hypot(mToSunX, mToSunY) || 1;
         const mSunUx = mToSunX / mToSunMag;
@@ -3389,23 +3459,25 @@ export function StormyBoyBackdrop({
           );
         }
         ctx.restore();
-        treePerchAnchors.push({
-          x: mTopX,
-          y: mTopY - mCrown * 0.28,
-          shelterX: mTopX,
-          shelterY: mTopY - mCrown * 0.04,
-          isLeafy: false,
-        });
+        if (mt.xRatio >= 0 && mt.xRatio <= 1) {
+          treePerchAnchors.push({
+            x: mTopX + midShift,
+            y: mTopY - mCrown * 0.28,
+            shelterX: mTopX + midShift,
+            shelterY: mTopY - mCrown * 0.04,
+            isLeafy: false,
+          });
+        }
       }
 
-      // Helper for real cast ground shadow projection away from (orbX, orbY)
+      // Helper for real cast ground shadow projection away from (midOrbX, orbY)
       const getShadowProj = (baseX: number, baseY: number) => {
-        const dx = baseX - orbX;
+        const dx = baseX - midOrbX;
         const dy = Math.max(height * 0.16, baseY - orbY);
         return Math.max(-2.1, Math.min(2.1, dx / dy));
       };
 
-      // 7d. Visible Forest Earth, Loamy Soil Ground, Cast Tree Shadows & Reflective Rain Puddles
+      // 7d. Visible Forest Earth, Loamy Soil Ground, Cast Tree Shadows & Reflective Rain Puddles (Full 360° width)
       {
         const wetness = Math.min(1, sim.rainWeight * 1.35 + sim.monsoonWeight * 0.22);
         const soilTopDay: RGB = lerpRgb([36, 48, 28], [24, 30, 22], wetness * 0.72);
@@ -3427,15 +3499,15 @@ export function StormyBoyBackdrop({
 
         ctx.fillStyle = soilGrad;
         ctx.beginPath();
-        ctx.moveTo(0, height);
-        for (let x = 0; x <= width + 24; x += 16) {
+        ctx.moveTo(-width * 0.85, height);
+        for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 16) {
           ctx.lineTo(x, getSoilY(x) - 3);
         }
-        ctx.lineTo(width, height);
+        ctx.lineTo(width * 1.85 + 24, height);
         ctx.closePath();
         ctx.fill();
 
-        // Directional sunlit/moonlit ground patch highlight on clearing earth near orbX side
+        // Directional sunlit/moonlit ground patch highlight on clearing earth near midOrbX side
         const floorLightAlpha =
           sim.dayWeight > 0.4
             ? sunlightFactor * 0.16 * (1 - wetness * 0.4)
@@ -3443,15 +3515,15 @@ export function StormyBoyBackdrop({
         if (floorLightAlpha > 0.015) {
           ctx.save();
           ctx.beginPath();
-          ctx.moveTo(0, height);
-          for (let x = 0; x <= width + 24; x += 16) {
+          ctx.moveTo(-width * 0.85, height);
+          for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 16) {
             ctx.lineTo(x, getSoilY(x) - 3);
           }
-          ctx.lineTo(width, height);
+          ctx.lineTo(width * 1.85 + 24, height);
           ctx.closePath();
           ctx.clip();
 
-          const floorSpotX = width * 0.5 + (orbX - width * 0.5) * 0.75;
+          const floorSpotX = width * 0.5 + (midOrbX - width * 0.5) * 0.75;
           const floorSpotGrad = ctx.createRadialGradient(
             floorSpotX,
             height * 0.89,
@@ -3469,15 +3541,17 @@ export function StormyBoyBackdrop({
           floorSpotGrad.addColorStop(0, `rgba(${floorLightRgb}, ${floorLightAlpha.toFixed(3)})`);
           floorSpotGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
           ctx.fillStyle = floorSpotGrad;
-          ctx.fillRect(0, soilMinY - 12, width, height - soilMinY + 12);
+          ctx.fillRect(-width * 0.85, soilMinY - 12, width * 2.7, height - soilMinY + 12);
 
           // Cast directional trunk + canopy ground shadows across the forest earth away from Sun/Moon
           const shadowStrength =
             sim.dayWeight > 0.4 ? Math.min(0.46, sunlightFactor * 0.52) : Math.min(0.32, effectiveMoonVis * 0.36);
           if (shadowStrength > 0.04) {
+            const fgToMidDx = fgShift - midShift;
             for (const tree of leafyTrees) {
-              const tx = tree.xRatio * width;
-              const ty = getSoilY(tx) + 15;
+              const txFg = tree.xRatio * width;
+              const tx = txFg + fgToMidDx;
+              const ty = getSoilY(txFg) + 15;
               const proj = getShadowProj(tx, ty);
               const tLen = Math.min(height * 0.25, 195) * tree.scale;
               const endX = tx + proj * (tLen * 0.52);
@@ -3501,8 +3575,9 @@ export function StormyBoyBackdrop({
             }
 
             for (const palm of palmTrees) {
-              const px = palm.xRatio * width;
-              const py = getSoilY(px) + 12;
+              const pxFg = palm.xRatio * width;
+              const px = pxFg + fgToMidDx;
+              const py = getSoilY(pxFg) + 12;
               const proj = getShadowProj(px, py);
               const pLen = Math.min(height * 0.4, Math.max(135, height * palm.heightRatio));
               const endX = px + proj * (pLen * 0.46);
@@ -3520,13 +3595,13 @@ export function StormyBoyBackdrop({
           ctx.restore();
         }
 
-        // Subtle rim glow along the crest of the forest earth weighted toward orbX
+        // Subtle rim glow along the crest of the forest earth weighted toward midOrbX
         const crestAlpha =
           sim.dayWeight > 0.4
             ? 0.16 * sunlightFactor + 0.08 * wetness
             : 0.2 * effectiveMoonVis + 0.07 * wetness;
         if (crestAlpha > 0.02) {
-          const crestGrad = ctx.createRadialGradient(orbX, height * 0.86, 15, orbX, height * 0.86, width * 0.65);
+          const crestGrad = ctx.createRadialGradient(midOrbX, height * 0.86, 15, midOrbX, height * 0.86, width * 0.72);
           crestGrad.addColorStop(
             0,
             sim.dayWeight > 0.4
@@ -3537,38 +3612,45 @@ export function StormyBoyBackdrop({
           ctx.strokeStyle = crestGrad;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
-          for (let x = 0; x <= width + 24; x += 18) {
+          let crestStarted = false;
+          for (let x = -width * 0.85; x <= width * 1.85 + 24; x += 18) {
             const sy = getSoilY(x) - 3;
-            if (x === 0) ctx.moveTo(x, sy);
-            else ctx.lineTo(x, sy);
+            if (!crestStarted) {
+              ctx.moveTo(x, sy);
+              crestStarted = true;
+            } else {
+              ctx.lineTo(x, sy);
+            }
           }
           ctx.stroke();
         }
 
         // Organic earth pebbles, damp mud ridges, and fallen leaves along the visible forest floor
         ctx.save();
-        for (let sx = 18; sx < width - 12; sx += 29) {
+        for (let sx = -Math.round(width * 0.75); sx < width * 1.75; sx += 29) {
           const baseY = getSoilY(sx);
           const spanH = Math.max(12, height - baseY);
-          const py = baseY + 6 + ((sx * 19) % Math.max(10, Math.floor(spanH * 0.78)));
+          const py = baseY + 6 + (Math.abs(sx * 19) % Math.max(10, Math.floor(spanH * 0.78)));
           const pebbleAlpha = (0.16 + 0.12 * (1 - wetness)) * (0.65 + sim.dayWeight * 0.35);
           ctx.fillStyle =
-            (sx % 58) < 29
+            Math.abs(sx % 58) < 29
               ? `rgba(74, 54, 38, ${pebbleAlpha.toFixed(3)})`
               : `rgba(42, 62, 34, ${(pebbleAlpha * 0.85).toFixed(3)})`;
           ctx.beginPath();
-          ctx.ellipse(sx, py, 2.4 + (sx % 3), 1.05 + (sx % 2) * 0.4, (sx % 5) * 0.2, 0, Math.PI * 2);
+          ctx.ellipse(sx, py, 2.4 + (Math.abs(sx) % 3), 1.05 + (Math.abs(sx) % 2) * 0.4, (Math.abs(sx) % 5) * 0.2, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
 
-        // Glossy Rainwater Puddles on the clearing soil (specular glint shifted toward orbX)
+        // Glossy Rainwater Puddles on the clearing soil (specular glint shifted toward midOrbX)
         const puddleVis = Math.max(sim.rainWeight, sim.monsoonWeight * 0.32);
         if (puddleVis > 0.04) {
           const pDefs = [
+            { rxRatio: -0.26, rw: 62, rh: 8.0, yOff: 0.48 },
             { rxRatio: 0.22, rw: 58, rh: 7.5, yOff: 0.46 },
             { rxRatio: 0.54, rw: 82, rh: 9.5, yOff: 0.56 },
             { rxRatio: 0.79, rw: 64, rh: 8.0, yOff: 0.42 },
+            { rxRatio: 1.24, rw: 68, rh: 8.4, yOff: 0.5 },
           ];
           const skyReflC = lerpRgb(
             [116, 158, 204],
@@ -3581,7 +3663,7 @@ export function StormyBoyBackdrop({
             const py = groundY + Math.max(8, (height - groundY) * pd.yOff);
             const rx = pd.rw * Math.min(1.15, Math.max(0.68, width / 920));
             const ry = pd.rh * (0.72 + puddleVis * 0.35);
-            const glintShiftX = Math.max(-rx * 0.45, Math.min(rx * 0.45, ((orbX - px) / Math.max(200, width)) * rx * 0.85));
+            const glintShiftX = Math.max(-rx * 0.45, Math.min(rx * 0.45, ((midOrbX - px) / Math.max(200, width)) * rx * 0.85));
 
             const pg = ctx.createRadialGradient(px + glintShiftX, py, ry * 0.2, px, py, rx);
             pg.addColorStop(0, rgbCss(skyReflC, (0.3 + puddleVis * 0.24) * (1 - sim.fogWeight * 0.3)));
@@ -3594,8 +3676,12 @@ export function StormyBoyBackdrop({
           }
         }
       }
+      ctx.restore();
 
-      // 8. Foreground Botanically Articulated Palms & Leafy Bengal Trees with Seasonal Flowers & Fruits
+      // 8. Foreground Botanically Articulated Palms & Leafy Bengal Trees with Seasonal Flowers & Fruits (360° 3D fgShift)
+      const fgOrbX = orbX - fgShift;
+      ctx.save();
+      ctx.translate(fgShift, 0);
       const palmBarkRgb = lerpRgb([14, 20, 22], [44, 36, 28], sim.dayWeight * (1 - sunOcclusion * 0.55));
       const sunBarkCss =
         sunlightFactor > 0.12
@@ -3638,7 +3724,7 @@ export function StormyBoyBackdrop({
           windFactor,
           windSign,
           tSec,
-          orbX,
+          fgOrbX,
           orbY,
           rgbCss(palmBarkRgb, 0.97),
           sunBarkCss,
@@ -3680,13 +3766,15 @@ export function StormyBoyBackdrop({
           ctx.restore();
         }
 
-        treePerchAnchors.push({
-          x: pTip.x + 8,
-          y: pTip.y - 4,
-          shelterX: pTip.x - windSign * 4,
-          shelterY: pTip.y + 8,
-          isLeafy: false,
-        });
+        if (palm.xRatio >= 0 && palm.xRatio <= 1) {
+          treePerchAnchors.push({
+            x: pTip.x + 8 + fgShift,
+            y: pTip.y - 4,
+            shelterX: pTip.x - windSign * 4 + fgShift,
+            shelterY: pTip.y + 8,
+            isLeafy: false,
+          });
+        }
       }
 
       const drawKrishnachuraCluster = (cx: number, cy: number, radius: number, alpha: number, seed: number) => {
@@ -3831,7 +3919,7 @@ export function StormyBoyBackdrop({
         const ctrlX = tx + Math.sin(tree.lean + trunkFlex * 0.45) * (trunkLen * 0.5);
         const ctrlY = ty - trunkLen * 0.55;
 
-        const dSunX = orbX - topX;
+        const dSunX = fgOrbX - topX;
         const dSunY = orbY - topY;
         const dSunMag = Math.hypot(dSunX, dSunY) || 1;
         const sunUx = dSunX / dSunMag;
@@ -4059,17 +4147,20 @@ export function StormyBoyBackdrop({
               );
             }
 
-            treePerchAnchors.push({
-              x: twx,
-              y: twy - sprSize * 0.14,
-              shelterX: lx * 0.56 + twx * 0.44,
-              shelterY: ly * 0.56 + twy * 0.44 - 1,
-              isLeafy: true,
-            });
+            if (tree.xRatio >= 0 && tree.xRatio <= 1) {
+              treePerchAnchors.push({
+                x: twx + fgShift,
+                y: twy - sprSize * 0.14,
+                shelterX: lx * 0.56 + twx * 0.44 + fgShift,
+                shelterY: ly * 0.56 + twy * 0.44 - 1,
+                isLeafy: true,
+              });
+            }
           });
         });
         ctx.restore();
       });
+      ctx.restore();
 
       // 8b. Tree-Dwelling Songbirds: Hopping/Fluttering in Dry Weather, Perched Quietly Under Leafy Shelter When Raining
       if (sim.dayWeight > 0.36 && treePerchAnchors.length > 4) {
@@ -4198,12 +4289,13 @@ export function StormyBoyBackdrop({
         }
       }
 
-      // 8c. Dynamic Forest Wildlife: Lifelike Spotted Chital Deer Arriving/Walking, Grazing, Sleeping Under Trees, Hopping Hare & Night Owls
+      // 8c. Dynamic Forest Wildlife: Chital Deer, Hare & Fallen Log shifted smoothly with midShift
       const wildlifeVis = Math.max(0.76, nightVis, twilight * 0.92, sim.dayWeight * 0.94);
       if (wildlifeVis > 0.08) {
         const deerAlpha = Math.min(0.98, wildlifeVis * 1.05 * (1 - sim.fogWeight * 0.24));
         const deerLit = Math.min(1, 0.34 + sim.dayWeight * 0.56 + sunlightFactor * 0.25 + effectiveMoonVis * 0.28);
         ctx.save();
+        ctx.translate(midShift, 0);
         ctx.globalAlpha = deerAlpha;
 
         const deerMoonRim = Math.max(0.18, effectiveMoonVis * 0.78);
@@ -4305,8 +4397,6 @@ export function StormyBoyBackdrop({
         drawHoofShadow(hareX, hareY, 10 * deerBaseScale);
         drawRealisticHare(hareX, hareY, hareFacing, deerBaseScale * 1.18, tick, deerMoonRim);
 
-        // Woodland birds roost quietly inside canopies once evening arrives (zero night flights)
-
         // Delicate moonlit grass tussocks under the hooves
         if (effectiveMoonVis > 0.15) {
           ctx.strokeStyle = `rgba(186, 214, 235, ${(0.24 * effectiveMoonVis).toFixed(3)})`;
@@ -4385,7 +4475,9 @@ export function StormyBoyBackdrop({
         ctx.restore();
       }
 
-      // Low mossy grass borders on far soil edges (leaving central forest soil, puddles, and animals unobstructed!)
+      // Low mossy grass borders & reeds inside 3D foreground layer (fgShift)
+      ctx.save();
+      ctx.translate(fgShift, 0);
       const bushBaseRgb = lerpRgb(
         [8, 16, 14],
         lerpRgb([18, 36, 20], [38, 46, 24], sim.winterWeight * 0.6),
@@ -4399,11 +4491,11 @@ export function StormyBoyBackdrop({
             : ([58, 92, 34] as RGB);
       ctx.fillStyle = rgbCss(lerpRgb(bushBaseRgb, bushLitRgb, sunlightFactor * 0.52));
 
-      // Left edge woodland bank grass
+      // Left wing + left edge woodland bank grass
       ctx.beginPath();
-      ctx.moveTo(0, height);
-      for (let x = 0; x <= width * 0.17; x += 18) {
-        const taper = 1 - x / (width * 0.17);
+      ctx.moveTo(-width * 0.85, height);
+      for (let x = -width * 0.85; x <= width * 0.17; x += 18) {
+        const taper = x < 0 ? 1 : 1 - x / (width * 0.17);
         const bush = (10 + Math.sin(x * 0.04) * 6) * taper;
         ctx.lineTo(x, height - bush);
       }
@@ -4411,30 +4503,30 @@ export function StormyBoyBackdrop({
       ctx.closePath();
       ctx.fill();
 
-      // Right edge woodland bank grass
+      // Right edge + right wing woodland bank grass
       ctx.beginPath();
       ctx.moveTo(width * 0.83, height);
-      for (let x = width * 0.83; x <= width + 18; x += 18) {
-        const taper = (x - width * 0.83) / (width * 0.17);
+      for (let x = width * 0.83; x <= width * 1.85 + 18; x += 18) {
+        const taper = x > width ? 1 : (x - width * 0.83) / (width * 0.17);
         const bush = (10 + Math.sin(x * 0.04) * 6) * Math.min(1, taper);
         ctx.lineTo(x, height - bush);
       }
-      ctx.lineTo(width, height);
+      ctx.lineTo(width * 1.85 + 18, height);
       ctx.closePath();
       ctx.fill();
 
-      // Winter mustard/wildflower specks along edge grass tufts
+      // Winter mustard/wildflower specks along edge & outer wing grass tufts
       if (sim.winterWeight > 0.22) {
         const wfAlpha = Math.min(0.85, sim.winterWeight * 0.85) * (0.45 + sim.dayWeight * 0.55);
         ctx.fillStyle = `rgba(250, 204, 21, ${wfAlpha.toFixed(2)})`;
-        for (let bx = 22; bx < width * 0.14; bx += 38) {
+        for (let bx = -Math.round(width * 0.72); bx < width * 0.14; bx += 38) {
           const by = height - (7 + Math.sin(bx * 0.04) * 4);
           ctx.beginPath();
           ctx.arc(bx, by, 1.5, 0, Math.PI * 2);
           ctx.arc(bx + 7, by + 2.0, 1.2, 0, Math.PI * 2);
           ctx.fill();
         }
-        for (let bx = width * 0.87; bx < width - 16; bx += 38) {
+        for (let bx = width * 0.87; bx < width * 1.72; bx += 38) {
           const by = height - (7 + Math.sin(bx * 0.04) * 4);
           ctx.beginPath();
           ctx.arc(bx, by, 1.5, 0, Math.PI * 2);
@@ -4455,7 +4547,6 @@ export function StormyBoyBackdrop({
         ),
         0.92
       );
-      ctx.save();
       ctx.strokeStyle = reedColor;
       ctx.lineWidth = 1.45;
       ctx.lineCap = 'round';

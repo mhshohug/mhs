@@ -112,7 +112,8 @@ type GeminiWorkload =
   | 'lyrics-search'
   | 'lyrics-audio'
   | 'lyrics-translate'
-  | 'live-transcribe';
+  | 'live-transcribe'
+  | 'dance-choreo';
 
 const WORKLOAD_BASE_SLOT: Record<GeminiWorkload, number> = {
   story: 0,
@@ -122,6 +123,7 @@ const WORKLOAD_BASE_SLOT: Record<GeminiWorkload, number> = {
   'lyrics-audio': 4,
   'lyrics-translate': 5,
   'live-transcribe': 1,
+  'dance-choreo': 2,
 };
 
 const workloadRoundRobinCursor = new Map<GeminiWorkload, number>();
@@ -3325,6 +3327,705 @@ async function startServer() {
       };
     }, { workload: 'voice-chat' });
   }
+
+  // ============================================================================
+  // AI Dance Choreography & Audio Beat Energy Analyzer (/api/dance/choreograph)
+  // ============================================================================
+  type DanceStyleServer = 'indian' | 'hiphop' | 'freestyle' | 'classic';
+  type DanceEmotionServer = 'romantic' | 'sad' | 'joyful' | 'energetic';
+  type DuetModeServer =
+    | 'sync'
+    | 'mirror'
+    | 'call_response'
+    | 'partner_orbit'
+    | 'boy_lead'
+    | 'girl_lead';
+  type DanceCameraModeServer =
+    | 'wide_two_shot'
+    | 'medium_groove'
+    | 'closeup_duo'
+    | 'low_hero'
+    | 'orbit_pan'
+    | 'drop_zoom'
+    | 'side_angle';
+
+  interface DanceSectionCueServer {
+    startSec: number;
+    endSec: number;
+    label: string;
+    style: DanceStyleServer;
+    energy: number;
+    tempoMultiplier: 0.5 | 1 | 2;
+    boyMoveIndex: number;
+    girlMoveIndex: number;
+    altBoyMoveIndex: number;
+    altGirlMoveIndex: number;
+    duetMode: DuetModeServer;
+    cameraMode: DanceCameraModeServer;
+    emotion?: DanceEmotionServer;
+    lyricCue?: string;
+  }
+
+  interface DanceChoreographyPlanServer {
+    songTitle: string;
+    bpm: number;
+    beatOffsetSec: number;
+    primaryStyle: DanceStyleServer;
+    songMoodBn: string;
+    storyMood?: DanceEmotionServer;
+    lyricsSummary?: string;
+    hasRealAudio: boolean;
+    durationSec: number;
+    energyCurve: number[];
+    sections: DanceSectionCueServer[];
+  }
+
+  const DANCE_CHOREO_CACHE_FILE = '/tmp/vtr_dance_choreo_cache_v2.json';
+  const DANCE_CHOREO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  const danceChoreoMemoryCache = new Map<
+    string,
+    { createdAt: number; data: DanceChoreographyPlanServer }
+  >();
+  const inFlightDanceChoreoRequests = new Map<string, Promise<DanceChoreographyPlanServer>>();
+
+  try {
+    if (fs.existsSync(DANCE_CHOREO_CACHE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(DANCE_CHOREO_CACHE_FILE, 'utf-8')) as Record<
+        string,
+        { createdAt: number; data: DanceChoreographyPlanServer }
+      >;
+      const now = Date.now();
+      for (const [k, v] of Object.entries(raw)) {
+        if (v && typeof v.createdAt === 'number' && now - v.createdAt < DANCE_CHOREO_CACHE_TTL_MS && v.data) {
+          danceChoreoMemoryCache.set(k, v);
+        }
+      }
+    }
+  } catch {
+    // Ignore disk cache read issues
+  }
+
+  function saveDanceChoreoDiskCache() {
+    try {
+      const payload: Record<string, { createdAt: number; data: DanceChoreographyPlanServer }> = {};
+      const entries = Array.from(danceChoreoMemoryCache.entries()).slice(-30);
+      for (const [k, v] of entries) {
+        payload[k] = v;
+      }
+      fs.writeFileSync(DANCE_CHOREO_CACHE_FILE, JSON.stringify(payload), 'utf-8');
+    } catch {
+      // Ignore disk cache write errors
+    }
+  }
+
+  async function extractAudioDanceSampleAndEnergy(
+    audioBuffer: Buffer,
+    mimeType: string,
+    fallbackDurationSec: number
+  ): Promise<{
+    actualDurationSec: number;
+    energyCurve: number[];
+    sampleBase64: string;
+    sampleMimeType: 'audio/mpeg';
+    sampleStartSec: number;
+    sampleDurationSec: number;
+  } | null> {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vtr_dance_'));
+    const ext = EXT_BY_AUDIO_MIME[mimeType] || '.mp3';
+    const inputPath = path.join(tmpDir, `input${ext}`);
+    const samplePath = path.join(tmpDir, 'sample.mp3');
+
+    try {
+      fs.writeFileSync(inputPath, audioBuffer);
+
+      let actualDurationSec = fallbackDurationSec > 10 ? fallbackDurationSec : 180;
+      try {
+        const { stdout } = await execFile(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-show_entries',
+            'format=duration',
+            '-of',
+            'default=noprint_wrappers=1:nokey=1',
+            inputPath,
+          ],
+          { timeout: 8000 }
+        );
+        const probed = Number(stdout.trim());
+        if (Number.isFinite(probed) && probed > 5) {
+          actualDurationSec = probed;
+        }
+      } catch {
+        // Keep fallback duration
+      }
+
+      // 1) Extract full-song 4000 Hz mono PCM to compute true 0.25s RMS beat/energy curve
+      const energyCurve: number[] = [];
+      try {
+        const { stdout: pcmBuf } = await execFile(
+          'ffmpeg',
+          [
+            '-v',
+            'error',
+            '-i',
+            inputPath,
+            '-vn',
+            '-ac',
+            '1',
+            '-ar',
+            '4000',
+            '-f',
+            's16le',
+            'pipe:1',
+          ],
+          { encoding: 'buffer', maxBuffer: 24 * 1024 * 1024, timeout: 15000 }
+        );
+        const sampleCount = Math.floor(pcmBuf.length / 2);
+        const bucketSamples = 1000; // 0.25s at 4000 Hz
+        const rawRms: number[] = [];
+        for (let offset = 0; offset < sampleCount; offset += bucketSamples) {
+          const end = Math.min(sampleCount, offset + bucketSamples);
+          let sumSq = 0;
+          for (let i = offset; i < end; i++) {
+            const s = pcmBuf.readInt16LE(i * 2) / 32768;
+            sumSq += s * s;
+          }
+          const rms = Math.sqrt(sumSq / Math.max(1, end - offset));
+          rawRms.push(rms);
+        }
+        const sorted = [...rawRms].sort((a, b) => a - b);
+        const p95 = sorted[Math.floor(sorted.length * 0.95)] || 0.25;
+        const normDiv = Math.max(0.05, p95);
+        for (const r of rawRms) {
+          energyCurve.push(Number(Math.min(1, Math.max(0.12, r / normDiv)).toFixed(3)));
+        }
+      } catch {
+        // Fallback curve if PCM decode fails
+      }
+
+      // 2) Extract representative ~52s MP3 clip (around 22% into song) so Gemini hears both verse & chorus melody + vocal lyrics
+      const sampleDurationSec = Math.min(52, Math.max(10, actualDurationSec));
+      const sampleStartSec =
+        actualDurationSec <= 56
+          ? 0
+          : Number(Math.max(0, Math.min(actualDurationSec - sampleDurationSec, actualDurationSec * 0.22)).toFixed(2));
+
+      await execFile(
+        'ffmpeg',
+        [
+          '-y',
+          '-ss',
+          String(sampleStartSec),
+          '-t',
+          String(sampleDurationSec),
+          '-i',
+          inputPath,
+          '-vn',
+          '-ar',
+          '16000',
+          '-ac',
+          '1',
+          '-b:a',
+          '48k',
+          '-f',
+          'mp3',
+          samplePath,
+        ],
+        { timeout: 15000 }
+      );
+      const sampleBuf = fs.readFileSync(samplePath);
+      return {
+        actualDurationSec: Number(actualDurationSec.toFixed(2)),
+        energyCurve,
+        sampleBase64: sampleBuf.toString('base64'),
+        sampleMimeType: 'audio/mpeg',
+        sampleStartSec,
+        sampleDurationSec,
+      };
+    } catch (err) {
+      console.warn('ffmpeg dance audio probe fallback:', err instanceof Error ? err.message.slice(0, 120) : err);
+      return null;
+    } finally {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  function sanitizeDancePlan(
+    raw: Record<string, unknown>,
+    params: {
+      title: string;
+      durationSec: number;
+      hasRealAudio: boolean;
+      energyCurve: number[];
+    }
+  ): DanceChoreographyPlanServer {
+    const validStyles: DanceStyleServer[] = ['indian', 'hiphop', 'freestyle', 'classic'];
+    const validEmotions: DanceEmotionServer[] = ['romantic', 'sad', 'joyful', 'energetic'];
+    const validDuets: DuetModeServer[] = [
+      'sync',
+      'mirror',
+      'call_response',
+      'partner_orbit',
+      'boy_lead',
+      'girl_lead',
+    ];
+    const validCameras: DanceCameraModeServer[] = [
+      'wide_two_shot',
+      'medium_groove',
+      'closeup_duo',
+      'low_hero',
+      'orbit_pan',
+      'drop_zoom',
+      'side_angle',
+    ];
+
+    const pickStyle = (v: unknown, fallback: DanceStyleServer): DanceStyleServer =>
+      validStyles.includes(v as DanceStyleServer) ? (v as DanceStyleServer) : fallback;
+    const pickEmotion = (v: unknown, fallback: DanceEmotionServer): DanceEmotionServer =>
+      validEmotions.includes(v as DanceEmotionServer) ? (v as DanceEmotionServer) : fallback;
+    const pickDuet = (v: unknown, fallback: DuetModeServer): DuetModeServer =>
+      validDuets.includes(v as DuetModeServer) ? (v as DuetModeServer) : fallback;
+    const pickCamera = (v: unknown, fallback: DanceCameraModeServer): DanceCameraModeServer =>
+      validCameras.includes(v as DanceCameraModeServer) ? (v as DanceCameraModeServer) : fallback;
+    const clampMove = (v: unknown, fallback: number): number => {
+      const n = Math.round(Number(v));
+      if (!Number.isFinite(n)) return fallback;
+      return ((n % 96) + 96) % 96;
+    };
+
+    const totalDur = Math.max(30, Number(params.durationSec) || 180);
+    const rawBpm = Number(raw.bpm);
+    const bpm = Number.isFinite(rawBpm) ? Math.max(60, Math.min(185, Math.round(rawBpm))) : 104;
+    const rawOffset = Number(raw.beatOffsetSec);
+    const beatOffsetSec = Number.isFinite(rawOffset)
+      ? Number(Math.max(0, Math.min(3.5, rawOffset)).toFixed(3))
+      : 0;
+    const primaryStyle = pickStyle(raw.primaryStyle, 'indian');
+    const storyMood = pickEmotion(raw.storyMood, 'romantic');
+    const songMoodBn =
+      typeof raw.songMoodBn === 'string' && raw.songMoodBn.trim()
+        ? raw.songMoodBn.trim().slice(0, 60)
+        : 'সুর ও কথার তালে যুগল ডান্স';
+    const lyricsSummary =
+      typeof raw.lyricsSummary === 'string' && raw.lyricsSummary.trim()
+        ? raw.lyricsSummary.trim().slice(0, 140)
+        : undefined;
+
+    const rawSections = Array.isArray(raw.sections) ? raw.sections : [];
+    const sorted = rawSections
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+      .map((s, idx) => {
+        const st = Math.max(0, Number(s.startSec) || 0);
+        const en = Math.max(st + 6, Number(s.endSec) || st + 20);
+        const multNum = Number(s.tempoMultiplier);
+        const tempoMultiplier: 0.5 | 1 | 2 = multNum === 0.5 ? 0.5 : multNum === 2 ? 2 : 1;
+        const energyNum = Number(s.energy);
+        const fallbackStyle: DanceStyleServer = idx % 2 === 0 ? primaryStyle : primaryStyle === 'indian' ? 'hiphop' : 'indian';
+        return {
+          startSec: st,
+          endSec: Math.min(totalDur, en),
+          label:
+            typeof s.label === 'string' && s.label.trim()
+              ? s.label.trim().slice(0, 40)
+              : `Section ${idx + 1}`,
+          style: pickStyle(s.style, fallbackStyle),
+          energy: Number.isFinite(energyNum) ? Math.max(0.2, Math.min(1, energyNum)) : 0.72,
+          tempoMultiplier,
+          boyMoveIndex: clampMove(s.boyMoveIndex, (idx * 17) % 96),
+          girlMoveIndex: clampMove(s.girlMoveIndex, (idx * 23 + 5) % 96),
+          altBoyMoveIndex: clampMove(s.altBoyMoveIndex, (idx * 31 + 11) % 96),
+          altGirlMoveIndex: clampMove(s.altGirlMoveIndex, (idx * 37 + 19) % 96),
+          duetMode: pickDuet(s.duetMode, validDuets[idx % validDuets.length]),
+          cameraMode: pickCamera(s.cameraMode, validCameras[idx % validCameras.length]),
+          emotion: pickEmotion(s.emotion, storyMood),
+          lyricCue:
+            typeof s.lyricCue === 'string' && s.lyricCue.trim()
+              ? s.lyricCue.trim().slice(0, 80)
+              : undefined,
+        };
+      })
+      .sort((a, b) => a.startSec - b.startSec);
+
+    // Ensure seamless coverage from 0 to totalDur without gaps
+    const normalized: DanceSectionCueServer[] = [];
+    let cursor = 0;
+    for (let i = 0; i < sorted.length && cursor < totalDur - 0.5; i++) {
+      const sec = { ...sorted[i] };
+      sec.startSec = Number(cursor.toFixed(2));
+      const nextStart = i < sorted.length - 1 ? Math.max(cursor + 6, sorted[i + 1].startSec) : totalDur;
+      sec.endSec = Number(Math.min(totalDur, Math.max(cursor + 6, Math.min(sec.endSec, nextStart))).toFixed(2));
+      if (i === sorted.length - 1) {
+        sec.endSec = Number(totalDur.toFixed(2));
+      }
+      normalized.push(sec);
+      cursor = sec.endSec;
+    }
+
+    if (normalized.length === 0) {
+      const span = totalDur / 4;
+      const stylesCycle: DanceStyleServer[] = [primaryStyle === 'hiphop' ? 'hiphop' : 'indian', 'hiphop', 'indian', 'hiphop'];
+      for (let i = 0; i < 4; i++) {
+        normalized.push({
+          startSec: Number((i * span).toFixed(2)),
+          endSec: Number(((i + 1) * span).toFixed(2)),
+          label: `Part ${i + 1}`,
+          style: stylesCycle[i],
+          energy: i === 2 ? 0.9 : 0.72,
+          tempoMultiplier: 1,
+          boyMoveIndex: (i * 19 + 3) % 96,
+          girlMoveIndex: (i * 23 + 7) % 96,
+          altBoyMoveIndex: (i * 29 + 13) % 96,
+          altGirlMoveIndex: (i * 31 + 17) % 96,
+          duetMode: validDuets[i % validDuets.length],
+          cameraMode: validCameras[i % validCameras.length],
+          emotion: storyMood,
+        });
+      }
+    }
+
+    const energyCurve =
+      params.energyCurve.length > 0
+        ? params.energyCurve
+        : Array.from({ length: Math.max(8, Math.ceil(totalDur / 0.25)) }, (_, idx) => {
+            const p = idx / Math.max(1, Math.ceil(totalDur / 0.25));
+            return Number((0.45 + 0.42 * Math.sin(p * Math.PI) + 0.1 * Math.sin(idx * 0.8)).toFixed(3));
+          });
+
+    return {
+      songTitle: params.title,
+      bpm,
+      beatOffsetSec,
+      primaryStyle,
+      songMoodBn,
+      storyMood,
+      lyricsSummary,
+      hasRealAudio: params.hasRealAudio,
+      durationSec: totalDur,
+      energyCurve,
+      sections: normalized,
+    };
+  }
+
+  app.post('/api/dance/choreograph', async (req, res) => {
+    const body = (req.body || {}) as {
+      title?: unknown;
+      subtitle?: unknown;
+      src?: unknown;
+      durationSec?: unknown;
+      melodyPreset?: unknown;
+      lyricsLines?: unknown;
+    };
+
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : '';
+    const subtitle = typeof body.subtitle === 'string' ? body.subtitle.trim().slice(0, 120) : '';
+    const src = typeof body.src === 'string' ? body.src.trim().slice(0, 1000) : '';
+    const melodyPreset = typeof body.melodyPreset === 'string' ? body.melodyPreset.trim().slice(0, 40) : '';
+    const rawDur = Number(body.durationSec);
+    const requestedDur = Number.isFinite(rawDur) && rawDur > 5 ? rawDur : 180;
+
+    // Collect client-supplied lyrics if available (up to 32 timestamped lines)
+    const clientLyrics: Array<{ startSec: number; text: string }> = Array.isArray(body.lyricsLines)
+      ? body.lyricsLines
+          .filter((l): l is { startSec?: unknown; text?: unknown } => Boolean(l && typeof l === 'object'))
+          .map((l) => ({
+            startSec: Math.max(0, Number(l.startSec) || 0),
+            text: typeof l.text === 'string' ? l.text.replace(/\s+/g, ' ').trim().slice(0, 140) : '',
+          }))
+          .filter((l) => l.text.length > 0)
+          .slice(0, 32)
+      : [];
+
+    if (!title && !src) {
+      return res.status(400).json({ error: 'Song title or audio source required.' });
+    }
+
+    const lyricsFingerprint =
+      clientLyrics.length > 0
+        ? clientLyrics.slice(0, 6).map((l) => l.text).join('|')
+        : 'auto';
+
+    const cacheKey = crypto
+      .createHash('sha1')
+      .update(`dance_v2|${title.toLowerCase()}|${src}|${melodyPreset}|${Math.round(requestedDur)}|${lyricsFingerprint}`)
+      .digest('hex');
+
+    const cached = danceChoreoMemoryCache.get(cacheKey);
+    if (cached && Date.now() - cached.createdAt < DANCE_CHOREO_CACHE_TTL_MS) {
+      return res.json(cached.data);
+    }
+
+    const existingPromise = inFlightDanceChoreoRequests.get(cacheKey);
+    if (existingPromise) {
+      try {
+        const data = await existingPromise;
+        return res.json(data);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'AI choreography generation failed.';
+        return res.status(502).json({ error: message });
+      }
+    }
+
+    const promise = (async (): Promise<DanceChoreographyPlanServer> => {
+      // Check server lyricsMemoryCache first if client didn't pass lyrics
+      let resolvedLyrics: Array<{ startSec: number; text: string }> = [...clientLyrics];
+      if (resolvedLyrics.length === 0) {
+        const exactLyricsKey = crypto
+          .createHash('sha1')
+          .update(`two-line-bn-v4|${src}|${title.toLowerCase()}|${subtitle.toLowerCase()}|${Math.round(requestedDur)}`)
+          .digest('hex');
+        const memHit = lyricsMemoryCache.get(exactLyricsKey)?.data;
+        if (memHit && Array.isArray(memHit.lines) && memHit.lines.length > 0) {
+          resolvedLyrics = memHit.lines.slice(0, 32).map((l) => ({
+            startSec: l.startSec,
+            text: l.text.replace(/\s+/g, ' ').trim().slice(0, 140),
+          }));
+        } else if (title) {
+          for (const entry of lyricsMemoryCache.values()) {
+            const candidateTitle = entry?.data?.songTitle?.trim().toLowerCase();
+            if (candidateTitle && candidateTitle === title.toLowerCase() && entry.data.lines?.length > 0) {
+              resolvedLyrics = entry.data.lines.slice(0, 32).map((l) => ({
+                startSec: l.startSec,
+                text: l.text.replace(/\s+/g, ' ').trim().slice(0, 140),
+              }));
+              break;
+            }
+          }
+        }
+      }
+
+      const [audioAsset, lrclibMatch] = await Promise.all([
+        src ? resolveSongAudioBuffer(src) : Promise.resolve(null),
+        resolvedLyrics.length === 0 && title ? fetchLrclibSyncedLyrics(title, subtitle, requestedDur) : Promise.resolve(null),
+      ]);
+
+      if (resolvedLyrics.length === 0 && lrclibMatch) {
+        if (lrclibMatch.syncedLines && lrclibMatch.syncedLines.length > 0) {
+          resolvedLyrics = lrclibMatch.syncedLines.slice(0, 32).map((l) => ({
+            startSec: l.startSec,
+            text: l.text.replace(/\s+/g, ' ').trim().slice(0, 140),
+          }));
+        } else if (lrclibMatch.plainLines && lrclibMatch.plainLines.length > 0) {
+          const step = requestedDur / Math.max(1, lrclibMatch.plainLines.length);
+          resolvedLyrics = lrclibMatch.plainLines.slice(0, 28).map((line, i) => ({
+            startSec: Number((i * step).toFixed(1)),
+            text: line.replace(/\s+/g, ' ').trim().slice(0, 140),
+          }));
+        }
+      }
+
+      const extracted = audioAsset
+        ? await extractAudioDanceSampleAndEnergy(audioAsset.buffer, audioAsset.mimeType, requestedDur)
+        : null;
+
+      const effectiveDuration = extracted?.actualDurationSec || requestedDur;
+      const energyCurve = extracted?.energyCurve || [];
+
+      // Summarize energy curve in 10s intervals so AI understands the full-song dynamic arc
+      const arcPoints: string[] = [];
+      if (energyCurve.length > 0) {
+        const bucketsPer10s = 40;
+        for (let b = 0; b < energyCurve.length; b += bucketsPer10s) {
+          const slice = energyCurve.slice(b, b + bucketsPer10s);
+          const avg = slice.reduce((a, v) => a + v, 0) / slice.length;
+          const secStart = Math.round(b * 0.25);
+          arcPoints.push(`${secStart}s:${avg.toFixed(2)}`);
+        }
+      }
+
+      const formattedLyricsBlock =
+        resolvedLyrics.length > 0
+          ? resolvedLyrics
+              .slice(0, 28)
+              .map((l) => `[${Math.round(l.startSec)}s] ${l.text}`)
+              .join('\n')
+          : '';
+
+      const promptText = [
+        'You are a world-class Bollywood, Indian Classical & Urban Hip-Hop choreographer directing an adult young man & young woman couple who deeply love each other.',
+        `Song Title: "${title || 'Instrumental Melody'}"`,
+        subtitle ? `Artist/Subtitle: "${subtitle}"` : '',
+        melodyPreset ? `Melody Preset: "${melodyPreset}"` : '',
+        `Total Song Duration: ${effectiveDuration.toFixed(1)} seconds.`,
+        extracted
+          ? `Attached is a ${extracted.sampleDurationSec.toFixed(1)}s MP3 audio clip starting at ${extracted.sampleStartSec.toFixed(1)}s of this song. LISTEN carefully to the vocal singing, lyrics, melody contour, taal/beat drops, and emotional tone!`
+          : 'No binary audio clip attached; infer the song rhythm and story from the title and lyrics below.',
+        formattedLyricsBlock
+          ? `\nTIMESTAMPED SONG LYRICS (READ CAREFULLY BEFORE CHOREOGRAPHING):\n${formattedLyricsBlock}\n`
+          : 'If no lyrics text is listed above, listen carefully to the sung vocal lyrics in the attached audio clip to understand the meaning and story.',
+        arcPoints.length > 0
+          ? `Full-song RMS energy arc (0.0-1.0 per 10s): ${arcPoints.join(', ')}`
+          : '',
+        '',
+        'COUPLE STORY & PERFORMANCE DIRECTION:',
+        '- These two characters are deeply in love with one another.',
+        '- FIRST read/listen to the lyrics AND melody to understand the song emotion ("romantic", "sad", "joyful", or "energetic").',
+        '- If the song or a verse is SAD / HEARTBROKEN (বেদনার / বিরহের / কষ্টের গান): they must express emotional acting through dance—looking tenderly at each other, placing hands near the heart, reaching softly toward their partner, expressive slow Kathak-inspired hand mudras and graceful chest/hip sways synced to the sad melody.',
+        '- If the song is ROMANTIC (প্রেমের / রোমান্টিক): use warm loving interaction, partner turns, call-and-response affection, Indian graceful mudras blended with smooth hip-hop body waves.',
+        '- If the song is UPBEAT / DJ / HIP-HOP (উৎসব / র‍্যাপ / ডান্স): use punchy Hip-Hop chest pops, waves, two-steps, Bollywood Bhangra, Garba, and energetic couple grooves.',
+        '',
+        'AVAILABLE STYLE ENGINE (STRICTLY PRIORITIZE "indian" AND "hiphop"):',
+        '- Choose predominantly from "indian" and "hiphop" styles across sections (use "classic" only sparingly for a brief gentle romantic waltz turn if slow ballad; avoid "freestyle" unless a quick acrobatic break requires it):',
+        '  * "indian" (96 moves 0..95: Bollywood, Bhangra, Kathak chakkar, Thumka, Garba, Folk, Bharatanatyam mudras & expressive romantic/sad acting)',
+        '  * "hiphop" (96 moves 0..95: Chest-Pop, Body Wave, Two-Step, Locking, Stomp, Shuffle, Urban Couple Groove)',
+        '  * "classic" (96 moves 0..95: Slow Romantic Waltz / Ballad Promenade)',
+        '  * "freestyle" (96 moves 0..95: Glide / Dynamic Spin)',
+        '- Couple duet interaction modes: "sync", "mirror", "call_response", "partner_orbit", "boy_lead", "girl_lead"',
+        '- Dynamic 3D Camera modes: "wide_two_shot", "medium_groove", "closeup_duo", "low_hero", "orbit_pan", "drop_zoom", "side_angle"',
+        '',
+        'TASK:',
+        '1. Determine accurate BPM (60-185) and beatOffsetSec (0-3.5) synced to the real beat/taal.',
+        '2. Set storyMood ("romantic" | "sad" | "joyful" | "energetic"), primaryStyle ("indian" or "hiphop" preferred), songMoodBn (concise Bengali phrase <= 6 words, no emojis), and lyricsSummary (brief 1-sentence summary of what the song lyrics/melody express).',
+        `3. Plan 6 to 12 chronological sections seamlessly covering 0s to ${effectiveDuration.toFixed(1)}s aligned with lyric phrases and melody shifts.`,
+        '4. For each section, set emotion ("romantic" | "sad" | "joyful" | "energetic"), a short lyricCue (the key phrase or musical moment in that section), style (predominantly "indian" and "hiphop"), tempoMultiplier (0.5 for slow sad/romantic lines, 1 normal, 2 fast beat drops), varied move indices (0..95), duetMode, and cameraMode (use "closeup_duo" / "medium_groove" during emotional sad/romantic acting lines so their affection is clearly seen).',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const parsed = await executeWithGeminiKeyFailover(
+        GEMINI_STORY_MODELS,
+        async (client, model) => {
+          const parts: Array<
+            | { inlineData: { mimeType: string; data: string } }
+            | { text: string }
+          > = [];
+          if (extracted?.sampleBase64) {
+            parts.push({
+              inlineData: {
+                mimeType: extracted.sampleMimeType,
+                data: extracted.sampleBase64,
+              },
+            });
+          }
+          parts.push({ text: promptText });
+
+          const response = await generateWithTransientRetry(() =>
+            client.models.generateContent({
+              model,
+              contents: { parts },
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    bpm: { type: Type.NUMBER },
+                    beatOffsetSec: { type: Type.NUMBER },
+                    primaryStyle: {
+                      type: Type.STRING,
+                      enum: ['indian', 'hiphop', 'freestyle', 'classic'],
+                    },
+                    storyMood: {
+                      type: Type.STRING,
+                      enum: ['romantic', 'sad', 'joyful', 'energetic'],
+                    },
+                    songMoodBn: { type: Type.STRING },
+                    lyricsSummary: { type: Type.STRING },
+                    sections: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          startSec: { type: Type.NUMBER },
+                          endSec: { type: Type.NUMBER },
+                          label: { type: Type.STRING },
+                          style: {
+                            type: Type.STRING,
+                            enum: ['indian', 'hiphop', 'freestyle', 'classic'],
+                          },
+                          emotion: {
+                            type: Type.STRING,
+                            enum: ['romantic', 'sad', 'joyful', 'energetic'],
+                          },
+                          lyricCue: { type: Type.STRING },
+                          energy: { type: Type.NUMBER },
+                          tempoMultiplier: { type: Type.NUMBER },
+                          boyMoveIndex: { type: Type.INTEGER },
+                          girlMoveIndex: { type: Type.INTEGER },
+                          altBoyMoveIndex: { type: Type.INTEGER },
+                          altGirlMoveIndex: { type: Type.INTEGER },
+                          duetMode: {
+                            type: Type.STRING,
+                            enum: [
+                              'sync',
+                              'mirror',
+                              'call_response',
+                              'partner_orbit',
+                              'boy_lead',
+                              'girl_lead',
+                            ],
+                          },
+                          cameraMode: {
+                            type: Type.STRING,
+                            enum: [
+                              'wide_two_shot',
+                              'medium_groove',
+                              'closeup_duo',
+                              'low_hero',
+                              'orbit_pan',
+                              'drop_zoom',
+                              'side_angle',
+                            ],
+                          },
+                        },
+                        required: [
+                          'startSec',
+                          'endSec',
+                          'label',
+                          'style',
+                          'emotion',
+                          'energy',
+                          'tempoMultiplier',
+                          'boyMoveIndex',
+                          'girlMoveIndex',
+                          'altBoyMoveIndex',
+                          'altGirlMoveIndex',
+                          'duetMode',
+                          'cameraMode',
+                        ],
+                      },
+                    },
+                  },
+                  required: ['bpm', 'beatOffsetSec', 'primaryStyle', 'storyMood', 'songMoodBn', 'sections'],
+                },
+              },
+            })
+          );
+
+          return JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+        },
+        { workload: 'dance-choreo', rotatePerCall: true }
+      );
+
+      const finalPlan = sanitizeDancePlan(parsed, {
+        title: title || 'সুরের মূর্ছনা',
+        durationSec: effectiveDuration,
+        hasRealAudio: Boolean(audioAsset),
+        energyCurve,
+      });
+
+      danceChoreoMemoryCache.set(cacheKey, { createdAt: Date.now(), data: finalPlan });
+      saveDanceChoreoDiskCache();
+      return finalPlan;
+    })();
+
+    inFlightDanceChoreoRequests.set(cacheKey, promise);
+    try {
+      const plan = await promise;
+      return res.json(plan);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'AI choreography generation failed.';
+      console.error('Dance choreography error:', message);
+      return res.status(502).json({ error: message });
+    } finally {
+      inFlightDanceChoreoRequests.delete(cacheKey);
+    }
+  });
 
   app.get('/api/voice-chat/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
