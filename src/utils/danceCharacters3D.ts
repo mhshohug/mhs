@@ -28,17 +28,17 @@ const STYLE_ACCENTS: Record<DanceStyle, { keyWarmth: number; rimColor: number; r
 export function createInitialCamera3DState(): DanceCamera3DState {
   return {
     panX: 0,
-    panY: 0.025,
-    zoom: 1.04,
+    panY: 0.02,
+    zoom: 0.94,
     yaw: 0.02,
-    pitch: 0.035,
+    pitch: 0.045,
     roll: 0,
     beatPulse: 0,
   };
 }
 
 /**
- * Calm Tripod Cinema Camera — ZERO distracting swing, tilt, or zoom pumping!
+ * Calm Wide-Stage Cinema Camera — pulled back so both dancers & full stage space read clearly!
  */
 export function computeCamera3DTarget(
   mode: DanceCameraMode,
@@ -50,10 +50,10 @@ export function computeCamera3DTarget(
   if (!isPlaying) {
     return {
       panX: 0,
-      panY: 0.025,
-      zoom: 1.04,
+      panY: 0.02,
+      zoom: 0.94,
       yaw: 0.02,
-      pitch: 0.035,
+      pitch: 0.045,
       roll: 0,
       beatPulse: 0,
     };
@@ -65,10 +65,10 @@ export function computeCamera3DTarget(
   if (mode === 'closeup_duo') {
     return {
       panX: 0,
-      panY: 0.11,
-      zoom: 1.18,
+      panY: 0.06,
+      zoom: 1.03,
       yaw: 0.015,
-      pitch: 0.025,
+      pitch: 0.038,
       roll: 0,
       beatPulse: beatKick,
     };
@@ -76,21 +76,21 @@ export function computeCamera3DTarget(
   if (mode === 'medium_groove') {
     return {
       panX: 0,
-      panY: 0.04,
-      zoom: 1.08,
+      panY: 0.025,
+      zoom: 0.96,
       yaw: 0.02,
-      pitch: 0.035,
+      pitch: 0.045,
       roll: 0,
       beatPulse: beatKick,
     };
   }
-  // Wide stable full-body two-shot for wide_two_shot, low_hero, orbit_pan, drop_zoom, side_angle
+  // Wide stable full-stage two-shot for wide_two_shot, low_hero, orbit_pan, drop_zoom, side_angle
   return {
     panX: 0,
-    panY: 0.025,
-    zoom: 1.03,
+    panY: 0.02,
+    zoom: 0.92,
     yaw: 0.02,
-    pitch: 0.035,
+    pitch: 0.048,
     roll: 0,
     beatPulse: beatKick,
   };
@@ -121,99 +121,98 @@ export function computeDuetPartnerPlacement(
   duetMode: DuetMode,
   isPlaying: boolean,
   beatFloat: number,
-  tSec: number,
+  _tSec: number,
   storyAction?: DanceStoryAction
 ): { boyOffset: Vec3; girlOffset: Vec3; boyYawBias: number; girlYawBias: number } {
   if (!isPlaying) {
     return {
-      girlOffset: { x: -0.19, y: 0, z: 0.05 },
-      boyOffset: { x: 0.19, y: 0, z: -0.05 },
-      girlYawBias: 0.14,
-      boyYawBias: -0.14,
+      girlOffset: { x: -0.22, y: 0, z: 0.03 },
+      boyOffset: { x: 0.22, y: 0, z: -0.03 },
+      girlYawBias: 0.12,
+      boyYawBias: -0.12,
     };
   }
 
   const bar = beatFloat * 0.25;
 
   if (storyAction === 'orbit_circle' || duetMode === 'partner_orbit') {
-    const theta = bar * Math.PI * 0.72;
-    const rx = 0.23;
-    const rz = 0.15;
+    const theta = bar * Math.PI * 0.55;
+    const rx = 0.25;
+    const rz = 0.14;
     const gx = -Math.cos(theta) * rx;
     const gz = Math.sin(theta) * rz;
     return {
       girlOffset: { x: gx, y: 0, z: gz },
       boyOffset: { x: -gx, y: 0, z: -gz },
-      girlYawBias: -Math.sin(theta) * 0.18,
-      boyYawBias: Math.sin(theta) * 0.18,
+      girlYawBias: -Math.sin(theta) * 0.15,
+      boyYawBias: Math.sin(theta) * 0.15,
     };
   }
 
+  // Anchor stage spots cleanly per story beat so planted shoes NEVER ice-skate horizontally on the floor!
   if (storyAction === 'sad_longing' || storyAction === 'hand_hold_sway' || storyAction === 'romantic_gaze') {
-    const sway = Math.sin(bar * Math.PI * 0.5) * 0.025;
     return {
-      girlOffset: { x: -0.175 + sway, y: 0, z: 0.03 },
-      boyOffset: { x: 0.175 - sway, y: 0, z: -0.02 },
-      girlYawBias: 0.20,
-      boyYawBias: -0.20,
+      girlOffset: { x: -0.205, y: 0, z: 0.02 },
+      boyOffset: { x: 0.205, y: 0, z: -0.02 },
+      girlYawBias: 0.16,
+      boyYawBias: -0.16,
     };
   }
 
   if (storyAction === 'heart_confession') {
     return {
-      girlOffset: { x: -0.185, y: 0, z: 0.04 },
-      boyOffset: { x: 0.175, y: 0, z: 0.0 },
-      girlYawBias: 0.22,
-      boyYawBias: -0.26,
+      girlOffset: { x: -0.21, y: 0, z: 0.03 },
+      boyOffset: { x: 0.21, y: 0, z: 0.0 },
+      girlYawBias: 0.18,
+      boyYawBias: -0.20,
     };
   }
 
   if (storyAction === 'playful_tease') {
-    const phase = Math.sin(bar * Math.PI);
     return {
-      girlOffset: { x: -0.18 + phase * 0.03, y: 0, z: 0.09 + Math.max(0, phase) * 0.04 },
-      boyOffset: { x: 0.19 - phase * 0.02, y: 0, z: -0.05 + Math.max(0, -phase) * 0.05 },
-      girlYawBias: 0.14,
-      boyYawBias: -0.22,
+      girlOffset: { x: -0.215, y: 0, z: 0.05 },
+      boyOffset: { x: 0.215, y: 0, z: -0.04 },
+      girlYawBias: 0.12,
+      boyYawBias: -0.16,
     };
   }
 
   switch (duetMode) {
     case 'boy_lead':
       return {
-        girlOffset: { x: -0.21, y: 0, z: -0.04 },
-        boyOffset: { x: 0.15 + Math.sin(tSec * 1.1) * 0.025, y: 0, z: 0.09 },
-        girlYawBias: 0.16,
-        boyYawBias: -0.10,
+        girlOffset: { x: -0.22, y: 0, z: -0.03 },
+        boyOffset: { x: 0.20, y: 0, z: 0.05 },
+        girlYawBias: 0.12,
+        boyYawBias: -0.08,
       };
     case 'girl_lead':
       return {
-        girlOffset: { x: -0.15 + Math.sin(tSec * 1.1) * 0.025, y: 0, z: 0.10 },
-        boyOffset: { x: 0.20, y: 0, z: -0.06 },
-        girlYawBias: 0.10,
-        boyYawBias: -0.18,
+        girlOffset: { x: -0.20, y: 0, z: 0.06 },
+        boyOffset: { x: 0.22, y: 0, z: -0.04 },
+        girlYawBias: 0.08,
+        boyYawBias: -0.14,
       };
     case 'mirror':
       return {
-        girlOffset: { x: -0.20 - Math.sin(bar * Math.PI) * 0.035, y: 0, z: 0.02 },
-        boyOffset: { x: 0.20 + Math.sin(bar * Math.PI) * 0.035, y: 0, z: -0.02 },
-        girlYawBias: 0.16,
-        boyYawBias: -0.16,
+        girlOffset: { x: -0.225, y: 0, z: 0.01 },
+        boyOffset: { x: 0.225, y: 0, z: -0.01 },
+        girlYawBias: 0.12,
+        boyYawBias: -0.12,
       };
     case 'call_response':
       return {
-        girlOffset: { x: -0.20, y: 0, z: 0.04 - Math.sin(bar * Math.PI) * 0.045 },
-        boyOffset: { x: 0.20, y: 0, z: -0.04 + Math.sin(bar * Math.PI) * 0.045 },
-        girlYawBias: 0.15,
-        boyYawBias: -0.15,
+        girlOffset: { x: -0.22, y: 0, z: 0.03 },
+        boyOffset: { x: 0.22, y: 0, z: -0.03 },
+        girlYawBias: 0.12,
+        boyYawBias: -0.12,
       };
     case 'sync':
     default:
       return {
-        girlOffset: { x: -0.195, y: 0, z: 0.05 },
-        boyOffset: { x: 0.195, y: 0, z: -0.05 },
-        girlYawBias: 0.12,
-        boyYawBias: -0.12,
+        girlOffset: { x: -0.225, y: 0, z: 0.01 },
+        boyOffset: { x: 0.225, y: 0, z: -0.01 },
+        girlYawBias: 0.10,
+        boyYawBias: -0.10,
       };
   }
 }
@@ -2882,11 +2881,11 @@ function updateDancerRig3D(
 
   placeJoint(rig.footL, pose.ankleL, offset);
   rig.footL.rotation.order = 'YXZ';
-  rig.footL.rotation.set(pose.footPitchL, pose.facingYaw + 0.14, 0);
+  rig.footL.rotation.set(pose.footPitchL, (pose.footYawL ?? pose.facingYaw) + 0.10, 0);
 
   placeJoint(rig.footR, pose.ankleR, offset);
   rig.footR.rotation.order = 'YXZ';
-  rig.footR.rotation.set(pose.footPitchR, pose.facingYaw - 0.14, 0);
+  rig.footR.rotation.set(pose.footPitchR, (pose.footYawR ?? pose.facingYaw) - 0.10, 0);
 }
 
 // ============================================================================
@@ -3087,12 +3086,12 @@ export function createDanceStage3D(container: HTMLElement): DanceStage3DControll
       motes.instanceMatrix.needsUpdate = true;
 
       const aspect = camera.aspect || 1;
-      const distBase = aspect < 0.85 ? 3.10 : aspect < 1.2 ? 2.50 : 2.18;
+      const distBase = aspect < 0.85 ? 4.45 : aspect < 1.2 ? 3.65 : 3.20;
       const dist = distBase / camState.zoom;
-      const targetY = 0.50 + camState.panY;
+      const targetY = 0.46 + camState.panY;
 
       const cx = camState.panX + Math.sin(camState.yaw) * Math.cos(camState.pitch) * dist;
-      const cy = targetY + Math.sin(camState.pitch) * dist + 0.14;
+      const cy = targetY + Math.sin(camState.pitch) * dist + 0.16;
       const cz = Math.cos(camState.yaw) * Math.cos(camState.pitch) * dist;
 
       camera.position.set(cx, cy, cz);

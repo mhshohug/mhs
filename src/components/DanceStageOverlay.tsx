@@ -29,7 +29,7 @@ interface DanceStageOverlayProps {
 }
 
 const PLAN_MEMORY_CACHE = new Map<string, DanceChoreographyPlan>();
-const SESSION_CACHE_PREFIX = 'vtr_dance_plan_v3_';
+const SESSION_CACHE_PREFIX = 'vtr_dance_plan_v5_';
 
 function makeTrackCacheKey(track: NonNullable<AudioPlaybackSync['track']>): string {
   return `${track.id}|${track.src || ''}|${track.melodyPreset || ''}|${Math.round(track.durationSec || 0)}`;
@@ -339,24 +339,15 @@ export function DanceStageOverlay({
           (songTimeSec - activePlan.beatOffsetSec) * (activePlan.bpm / 60) * sec.tempoMultiplier
         );
 
-        // Progressive 4-phrase story choreography within each section so steps don't repeat endlessly!
-        const subPhrase = Math.floor(beatFloat / 8) % 4;
-        const bIdx =
-          subPhrase === 0
-            ? sec.boyMoveIndex
-            : subPhrase === 1
-              ? sec.altBoyMoveIndex
-              : subPhrase === 2
-                ? (sec.boyMoveIndex + 16) % 96
-                : (sec.altBoyMoveIndex + 8) % 96;
+        // Synchronized 8-beat Just Dance duet phrases: both partners stay locked in the same footwork family
+        const altPhrase = Math.floor(beatFloat / 8) % 2 === 1;
+        const bIdx = altPhrase ? sec.altBoyMoveIndex : sec.boyMoveIndex;
+        const gIdxRaw = altPhrase ? sec.altGirlMoveIndex : sec.girlMoveIndex;
+        const boyFootBase = Math.floor(bIdx / 8) * 8;
         const gIdx =
-          subPhrase === 0
-            ? sec.girlMoveIndex
-            : subPhrase === 1
-              ? sec.altGirlMoveIndex
-              : subPhrase === 2
-                ? (sec.girlMoveIndex + 8) % 96
-                : (sec.altGirlMoveIndex + 16) % 96;
+          sec.duetMode === 'call_response'
+            ? gIdxRaw
+            : (boyFootBase + (gIdxRaw % 8)) % 96;
 
         const boyMove: DanceMoveDef = getDanceMove(sec.style, bIdx);
         const girlMove: DanceMoveDef = getDanceMove(sec.style, gIdx);
@@ -364,7 +355,14 @@ export function DanceStageOverlay({
         boyMoveKey = boyMove.id;
         girlMoveKey = girlMove.id;
 
-        const mirrorSign = sec.duetMode === 'mirror' ? -1 : 1;
+        const useMirroredDuet =
+          sec.duetMode === 'mirror' ||
+          sec.duetMode === 'partner_orbit' ||
+          activeStoryAction === 'hand_hold_sway' ||
+          activeStoryAction === 'romantic_gaze' ||
+          activeStoryAction === 'sad_longing' ||
+          activeStoryAction === 'heart_confession';
+        const mirrorSign = useMirroredDuet && sec.duetMode !== 'sync' ? -1 : 1;
         let boyBeat = beatFloat;
         let girlBeat = beatFloat;
         let boyEng = liveEnergy;
@@ -372,12 +370,12 @@ export function DanceStageOverlay({
 
         if (sec.duetMode === 'call_response') {
           const isBoyLead = Math.floor(beatFloat / 4) % 2 === 0;
-          boyEng = isBoyLead ? liveEnergy : liveEnergy * 0.45;
-          girlEng = isBoyLead ? liveEnergy * 0.45 : liveEnergy;
+          boyEng = isBoyLead ? liveEnergy : liveEnergy * 0.84;
+          girlEng = isBoyLead ? liveEnergy * 0.84 : liveEnergy;
         } else if (sec.duetMode === 'boy_lead') {
-          girlBeat = beatFloat - 0.25;
+          girlBeat = Math.max(0, beatFloat - 0.10);
         } else if (sec.duetMode === 'girl_lead') {
-          boyBeat = beatFloat - 0.25;
+          boyBeat = Math.max(0, beatFloat - 0.10);
         }
 
         targetBoyPose = evaluateDanceMovePose(boyMove, 'boy', boyBeat, boyEng, 1, activeEmotion);
