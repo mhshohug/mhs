@@ -19,6 +19,16 @@ export type DanceCameraMode =
 
 export type DanceEmotion = 'romantic' | 'sad' | 'joyful' | 'energetic';
 
+export type DanceStoryAction =
+  | 'romantic_gaze'
+  | 'hand_hold_sway'
+  | 'underarm_twirl'
+  | 'sad_longing'
+  | 'heart_confession'
+  | 'playful_tease'
+  | 'celebration_sync'
+  | 'orbit_circle';
+
 export interface DanceSectionCue {
   startSec: number;
   endSec: number;
@@ -33,6 +43,7 @@ export interface DanceSectionCue {
   duetMode: DuetMode;
   cameraMode: DanceCameraMode;
   emotion?: DanceEmotion;
+  storyAction?: DanceStoryAction;
   lyricCue?: string;
 }
 
@@ -116,29 +127,29 @@ export interface DanceMoveDef {
 }
 
 const INDIAN_FOOTWORKS = [
-  'ভাংড়া হপ',
-  'কত্থক তৎকার',
-  'ঠুমকা স্টেপ',
-  'গরবা ক্রস',
-  'বলিউড হিল-ট্যাপ',
+  'ভাংড়া হপ ও হিল-ট্যাপ',
+  'কত্থক তৎকার পাদন্যাস',
+  'বলিউড ঠুমকা কোমর',
+  'গরবা ক্রস-স্টেপ হপ',
   'ভরতনাট্যম আরামণ্ডি',
-  'লোকনাচ শাফেল',
-  'ঘুঙুর ট্যাপ',
-  'ঢোল স্টম্প',
-  'দিয়া গ্লাইড',
-  'রাস পিভট',
-  'ফিল্মি স্লাইড',
+  'রোমান্টিক ফিল্মি গ্লাইড',
+  'বিরহ-বেদনা স্লো ডুয়েট',
+  'লাভানি ডাবল স্কিপ',
+  'কত্থক চক্কর স্পিন',
+  'বলিউড হিরো স্ট্রাট',
+  'সুফি সোলফুল সোয়ে',
+  'দেশি ঢোল স্টম্প',
 ] as const;
 
 const INDIAN_ARMS = [
-  'নমস্তে ব্লুম',
-  'অলপদ্ম উর্ধ্বমুদ্রা',
+  'নমস্তে অঞ্জলি ব্লুম',
   'ভাংড়া শোল্ডার পাম্প',
-  'ঠুমকা কোমর-হাত',
-  'পতাকা ঢেউ',
-  'গরবা তালি-আর্ক',
-  'চক্কর ওপেন আর্মস',
-  'বাঁশি মুদ্রা দোলা',
+  'কত্থক পিকক আর্ক',
+  'ঠুমকা হিপ-ওয়েভ',
+  'গরবা সার্কুলার তালি',
+  'হৃদয়-স্পর্শ বিরহ অভিনয়',
+  'ভরতনাট্যম মুদ্রা ফ্রেম',
+  'ফিল্মি ওপেন আর্মস',
 ] as const;
 
 const HIPHOP_FOOTWORKS = [
@@ -239,14 +250,19 @@ function buildStyleCatalog(
   for (let f = 0; f < footNames.length; f++) {
     for (let a = 0; a < armNames.length; a++) {
       const seed = (f * 13 + a * 7 + (style === 'indian' ? 1 : style === 'hiphop' ? 3 : style === 'freestyle' ? 5 : 7)) % 97;
-      const isHighEnergyFoot = f % 3 === 0 || f === 1 || f === 8;
+      const isHighEnergyFoot = f === 0 || f === 1 || f === 3 || f === 7 || f === 11;
+      const isLyricalIndian = style === 'indian' && (f === 5 || f === 6 || f === 10);
       const beatsCyclePool: Array<1 | 2 | 4 | 8> =
         style === 'hiphop'
           ? [2, 2, 4, 4]
           : style === 'classic'
             ? [4, 4, 8, 8]
             : style === 'indian'
-              ? [2, 4, 4, 2]
+              ? isLyricalIndian
+                ? [4, 4, 8, 4]
+                : f === 8
+                  ? [4, 4, 4, 8]
+                  : [2, 2, 4, 4]
               : [2, 4, 4, 8];
       const beatsPerCycle = beatsCyclePool[(f + a) % beatsCyclePool.length];
 
@@ -254,7 +270,11 @@ function buildStyleCatalog(
         style === 'classic'
           ? [0, 0.5, 1, 0, -0.5, 1]
           : style === 'indian'
-            ? [0, 0, 1, 0, -1, 0.5]
+            ? f === 8
+              ? [1, 1, -1, 1]
+              : f === 3 || f === 5
+                ? [0, 0.5, 0, -0.5]
+                : [0, 0, 0, 0]
             : style === 'freestyle'
               ? [0, 1, 0, -1, 0.5, 0]
               : [0, 0, 0.5, 0, -0.5, 0];
@@ -273,13 +293,19 @@ function buildStyleCatalog(
             : style === 'classic'
               ? 0.32 + ((seed % 36) / 100)
               : style === 'indian'
-                ? 0.52 + ((seed % 44) / 100)
+                ? isLyricalIndian
+                  ? 0.36 + ((seed % 26) / 100)
+                  : 0.58 + ((seed % 38) / 100)
                 : 0.50 + ((seed % 46) / 100),
         sharpness:
           style === 'hiphop'
             ? 0.72 + (a % 3) * 0.08
             : style === 'indian'
-              ? 0.48 + (a % 3) * 0.1
+              ? isLyricalIndian
+                ? 0.24 + (a % 3) * 0.05
+                : f === 1 || f === 4 || f === 11
+                  ? 0.66 + (a % 3) * 0.07
+                  : 0.44 + (a % 3) * 0.08
               : style === 'freestyle'
                 ? 0.42 + (f % 4) * 0.09
                 : 0.18 + (a % 3) * 0.06,
@@ -287,48 +313,64 @@ function buildStyleCatalog(
           style === 'hiphop'
             ? 0.056 + (f % 4) * 0.012
             : style === 'indian'
-              ? 0.044 + (f % 4) * 0.011
+              ? isLyricalIndian
+                ? 0.026 + (f % 3) * 0.006
+                : f === 0 || f === 7 || f === 11
+                  ? 0.060 + (a % 3) * 0.010
+                  : 0.044 + (f % 4) * 0.009
               : style === 'freestyle'
                 ? 0.046 + (f % 3) * 0.012
                 : 0.026 + (f % 3) * 0.007,
         hipSwingAmp:
           style === 'indian'
-            ? 0.078 + (a % 4) * 0.013
+            ? f === 2
+              ? 0.104 + (a % 3) * 0.010
+              : 0.076 + (a % 4) * 0.012
             : style === 'classic'
               ? 0.046 + (a % 3) * 0.009
               : style === 'freestyle'
                 ? 0.062 + (f % 3) * 0.012
                 : 0.056 + (f % 3) * 0.011,
         strideAmp: 0.082 + (f % 5) * 0.022,
-        kickAmp: isHighEnergyFoot ? 0.098 + ((f + a) % 4) * 0.022 : 0.038 + (f % 3) * 0.015,
+        kickAmp: isHighEnergyFoot ? 0.104 + ((f + a) % 4) * 0.020 : 0.036 + (f % 3) * 0.014,
         kneeBendBase:
           style === 'hiphop'
             ? 0.064 + (f % 3) * 0.016
-            : style === 'indian' && f === 5
-              ? 0.084
-              : 0.036 + (f % 3) * 0.011,
-        turnCount: a === 6 || f === 10 ? 1 : turnPool[(f + a) % turnPool.length],
+            : style === 'indian' && f === 4
+              ? 0.092
+              : style === 'indian' && f === 10
+                ? 0.078
+                : 0.038 + (f % 3) * 0.011,
+        turnCount: style === 'indian' ? (f === 8 ? 1 : a === 2 && f === 1 ? 0.5 : turnPool[(f + a) % turnPool.length]) : a === 6 || f === 10 ? 1 : turnPool[(f + a) % turnPool.length],
         armElevation:
-          a === 1 || a === 5 || a === 6
-            ? 0.85 + (a % 2) * 0.18
-            : a === 3
-              ? 0.25
-              : 0.45 + (a % 4) * 0.14,
+          style === 'indian'
+            ? a === 1 || a === 2 || a === 4
+              ? 0.92 + (a % 2) * 0.14
+              : a === 3 || a === 5
+                ? 0.34
+                : 0.56 + (a % 3) * 0.12
+            : a === 1 || a === 5 || a === 6
+              ? 0.85 + (a % 2) * 0.18
+              : a === 3
+                ? 0.25
+                : 0.45 + (a % 4) * 0.14,
         armSpread: 0.26 + (a % 4) * 0.07,
         elbowBend: 0.35 + ((f + a) % 5) * 0.11,
         wristFlourish:
           style === 'indian' || style === 'classic'
-            ? 0.85 + (a % 3) * 0.18
+            ? 0.95 + (a % 3) * 0.22
             : 0.38 + (a % 3) * 0.15,
         shoulderPump:
-          style === 'indian' || style === 'hiphop'
-            ? 0.048 + (a % 3) * 0.014
-            : 0.032 + (a % 3) * 0.010,
-        torsoTwistAmp: 0.34 + ((f + a) % 5) * 0.11,
-        headAccent: style === 'indian' ? 0.034 : style === 'hiphop' ? 0.038 : 0.024,
+          style === 'indian' && (a === 1 || f === 0 || f === 11)
+            ? 0.064 + (a % 3) * 0.012
+            : style === 'indian' || style === 'hiphop'
+              ? 0.048 + (a % 3) * 0.014
+              : 0.032 + (a % 3) * 0.010,
+        torsoTwistAmp: 0.36 + ((f + a) % 5) * 0.11,
+        headAccent: style === 'indian' ? 0.038 : style === 'hiphop' ? 0.038 : 0.024,
         handMudra:
           style === 'indian'
-            ? a === 0 || a === 1 || a === 4 || a === 7
+            ? a === 0 || a === 2 || a === 5 || a === 6
               ? 'mudra'
               : 'open_flare'
             : style === 'hiphop'
@@ -856,37 +898,38 @@ export function evaluateDanceMovePose(
 ): DancerSkeletonPose {
   const isGirl = role === 'girl';
   const isSad = emotion === 'sad';
+  const isJoyful = emotion === 'joyful' || emotion === 'energetic';
   const cyc = (beatFloat / move.beatsPerCycle) * Math.PI * 2;
   const beatW = beatFloat * Math.PI * 2;
   const halfBeatW = beatFloat * Math.PI;
-  const eng = (0.66 + liveEnergy * 0.56) * (isSad ? 0.78 : 1.0);
+  const eng = (0.68 + liveEnergy * 0.56) * (isSad ? 0.72 : 1.0);
 
   // Expressive down-beat knee & hip groove (whole body drops & rebounds rhythmically!)
-  const beatGroove = Math.pow(0.5 + 0.5 * Math.cos(beatW), 1.35) * move.bounceAmp * eng * (isGirl ? 0.84 : 1.08);
-  const weightShift = shapeWave(halfBeatW, isGirl ? move.sharpness * 0.52 : move.sharpness * 0.82) * mirrorSign;
-  const doubleSway = shapeWave(cyc, isGirl ? move.sharpness * 0.56 : move.sharpness * 0.82) * mirrorSign;
+  const beatGroove = Math.pow(0.5 + 0.5 * Math.cos(beatW), 1.35) * move.bounceAmp * eng * (isGirl ? 0.88 : 1.10);
+  const weightShift = shapeWave(halfBeatW, isGirl ? move.sharpness * 0.55 : move.sharpness * 0.84) * mirrorSign;
+  const doubleSway = shapeWave(cyc, isGirl ? move.sharpness * 0.58 : move.sharpness * 0.82) * mirrorSign;
 
   // Human dancer turns with subtle head "spotting"
-  let facingYaw = weightShift * (isGirl ? 0.20 : 0.16);
+  let facingYaw = weightShift * (isGirl ? 0.22 : 0.18);
   let headSpotBias = 0;
   if (Math.abs(move.turnCount) > 0.1 && !isSad) {
     const cycUnit = ((beatFloat / move.beatsPerCycle) % 1 + 1) % 1;
-    if (cycUnit > 0.22 && cycUnit < 0.82) {
-      const spinU = (cycUnit - 0.22) / 0.6;
+    if (cycUnit > 0.20 && cycUnit < 0.84) {
+      const spinU = (cycUnit - 0.20) / 0.64;
       const smoothSpin = spinU * spinU * (3 - 2 * spinU);
       const turnYaw = smoothSpin * move.turnCount * Math.PI * 2 * mirrorSign;
       facingYaw += turnYaw;
-      headSpotBias = -Math.sin(spinU * Math.PI) * 0.22 * Math.sign(move.turnCount) * mirrorSign;
+      headSpotBias = -Math.sin(spinU * Math.PI) * 0.24 * Math.sign(move.turnCount) * mirrorSign;
     }
   } else {
-    facingYaw += doubleSway * move.torsoTwistAmp * 0.48;
+    facingYaw += doubleSway * move.torsoTwistAmp * 0.45;
   }
 
   const shoulderW = isGirl ? 0.078 : 0.114;
   const hipW = 0.056;
   const baseFloorAnkleY = 0.034;
 
-  // Grounded weight-transfer footwork: supporting foot anchors on floor while pelvis shifts over it!
+  // 12 Genuinely Distinct Footwork Patterns (NO collapsed f % 6 duplicates!)
   const f = move.footId % 12;
   const weightOnRight = Math.max(0, weightShift);
   const weightOnLeft = Math.max(0, -weightShift);
@@ -900,79 +943,158 @@ export function evaluateDanceMovePose(
   let footPitchL = 0;
   let footPitchR = 0;
 
-  // Pelvis tracks smoothly toward supporting leg with genuine hip sway & pelvic rock!
-  const hipAmp = move.hipSwingAmp * (isGirl ? 1.32 : 0.92);
+  const hipAmp = move.hipSwingAmp * (isGirl ? 1.36 : 0.94);
   let pelvisX = weightShift * hipAmp;
-  const pelvisZ = (Math.sin(beatW) * 0.032 + Math.cos(cyc) * 0.016) * (isSad ? 0.65 : 1.0);
-  const pelvisY =
-    (isGirl ? 0.538 : 0.525) - move.kneeBendBase * (isGirl ? 0.72 : 1.0) - beatGroove * 0.95;
+  let pelvisZ = (Math.sin(beatW) * 0.034 + Math.cos(cyc) * 0.016) * (isSad ? 0.65 : 1.0);
+  let pelvisY =
+    (isGirl ? 0.538 : 0.525) - move.kneeBendBase * (isGirl ? 0.74 : 1.0) - beatGroove * 0.95;
 
-  const strideScale = (isGirl ? 0.78 : 1.0) * (isSad ? 0.65 : 1.0);
+  const strideScale = (isGirl ? 0.80 : 1.0) * (isSad ? 0.65 : 1.0);
 
-  if (f === 0 || f === 6) {
-    footLX -= weightOnRight * move.strideAmp * 0.45 * strideScale;
-    footRX += weightOnLeft * move.strideAmp * 0.45 * strideScale;
-    footLY += Math.pow(weightOnRight, 1.1) * move.kickAmp * (isGirl ? 0.34 : 0.48);
-    footRY += Math.pow(weightOnLeft, 1.1) * move.kickAmp * (isGirl ? 0.34 : 0.48);
-    footLZ += weightOnRight * 0.05;
-    footRZ += weightOnLeft * 0.05;
-    footPitchL = weightOnRight * (isGirl ? 0.48 : 0.32);
-    footPitchR = weightOnLeft * (isGirl ? 0.48 : 0.32);
-  } else if (f === 1 || f === 7) {
-    const stepL = Math.max(0, Math.sin(beatW));
-    const stepR = Math.max(0, -Math.sin(beatW));
-    footLY += stepL * move.kickAmp * (isGirl ? 0.38 : 0.55);
-    footRY += stepR * move.kickAmp * (isGirl ? 0.38 : 0.55);
-    footLZ += Math.sin(beatW) * move.strideAmp * 0.58 * strideScale;
-    footRZ -= Math.sin(beatW) * move.strideAmp * 0.58 * strideScale;
-    footPitchL = stepL * (isGirl ? 0.52 : 0.36);
-    footPitchR = stepR * (isGirl ? 0.52 : 0.36);
-  } else if (f === 2 || f === 8) {
-    pelvisX += shapeWave(beatW, 0.55) * move.hipSwingAmp * (isGirl ? 0.78 : 0.48) * mirrorSign;
-    footLX -= 0.025 + weightOnRight * 0.02 * strideScale;
-    footRX += 0.025 + weightOnLeft * 0.02 * strideScale;
-    footLY += weightOnRight * 0.022;
-    footRY += weightOnLeft * 0.022;
-    footPitchL = weightOnRight * 0.42;
-    footPitchR = weightOnLeft * 0.42;
-  } else if (f === 3 || f === 9) {
-    // Clean front-diagonal cross step (forward Z keeps legs from intersecting each other!)
+  if (f === 0) {
+    // 0: Bhangra High Hop & Heel-Tap
+    const hop = Math.pow(Math.max(0, Math.sin(beatW)), 1.4);
+    pelvisY += hop * 0.035 * (isSad ? 0.25 : 1.0);
+    footLX -= weightOnRight * move.strideAmp * 0.52 * strideScale;
+    footRX += weightOnLeft * move.strideAmp * 0.52 * strideScale;
+    footLY += Math.pow(weightOnRight, 0.9) * move.kickAmp * (isGirl ? 0.56 : 0.78);
+    footRY += Math.pow(weightOnLeft, 0.9) * move.kickAmp * (isGirl ? 0.56 : 0.78);
+    footLZ += weightOnRight * 0.08;
+    footRZ += weightOnLeft * 0.08;
+    footPitchL = weightOnRight * (isGirl ? 0.58 : 0.42);
+    footPitchR = weightOnLeft * (isGirl ? 0.58 : 0.42);
+  } else if (f === 1) {
+    // 1: Kathak Crisp Tatkaar Rhythm (rapid alternating heel/toe stamps)
+    const fastStamp = Math.sin(beatW * 2);
+    const stepL = Math.max(0, fastStamp);
+    const stepR = Math.max(0, -fastStamp);
+    footLX -= 0.015;
+    footRX += 0.015;
+    footLY += stepL * move.kickAmp * 0.44;
+    footRY += stepR * move.kickAmp * 0.44;
+    footLZ += stepL * 0.045;
+    footRZ += stepR * 0.045;
+    footPitchL = stepL * 0.36;
+    footPitchR = stepR * 0.36;
+  } else if (f === 2) {
+    // 2: Bollywood Thumka Double-Hip Isolation (feet grounded wide, explosive hip figure-8!)
+    const thumka = shapeWave(beatW, 0.78) * (isGirl ? 1.0 : 0.72) * mirrorSign;
+    pelvisX = thumka * move.hipSwingAmp * 1.15;
+    pelvisZ += Math.sin(beatW * 2) * 0.025;
+    footLX -= 0.038;
+    footRX += 0.038;
+    footLY += Math.max(0, thumka) * 0.026;
+    footRY += Math.max(0, -thumka) * 0.026;
+    footPitchL = Math.max(0, thumka) * 0.52;
+    footPitchR = Math.max(0, -thumka) * 0.52;
+  } else if (f === 3) {
+    // 3: Garba / Dandiya Front Criss-Cross Hop
     if (weightShift >= 0) {
-      footLX = -hipW + weightOnRight * (hipW * 0.85);
-      footLZ = 0.11 * weightOnRight;
-      footRZ = -0.04 * weightOnRight;
-      footLY += Math.sin(weightOnRight * Math.PI) * 0.032;
-      footPitchL = weightOnRight * 0.35;
+      footLX = -hipW + weightOnRight * (hipW * 0.90);
+      footLZ = 0.12 * weightOnRight;
+      footRZ = -0.045 * weightOnRight;
+      footLY += Math.sin(weightOnRight * Math.PI) * 0.044;
+      footPitchL = weightOnRight * 0.38;
     } else {
-      footRX = hipW - weightOnLeft * (hipW * 0.85);
-      footRZ = 0.11 * weightOnLeft;
-      footLZ = -0.04 * weightOnLeft;
-      footRY += Math.sin(weightOnLeft * Math.PI) * 0.032;
-      footPitchR = weightOnLeft * 0.35;
+      footRX = hipW - weightOnLeft * (hipW * 0.90);
+      footRZ = 0.12 * weightOnLeft;
+      footLZ = -0.045 * weightOnLeft;
+      footRY += Math.sin(weightOnLeft * Math.PI) * 0.044;
+      footPitchR = weightOnLeft * 0.38;
     }
-  } else if (f === 4 || f === 10) {
+  } else if (f === 4) {
+    // 4: Bharatanatyam / Classical Aramandi Diamond Stance & Alternating Stamp
+    const stampL = Math.pow(Math.max(0, Math.sin(halfBeatW)), 2);
+    const stampR = Math.pow(Math.max(0, -Math.sin(halfBeatW)), 2);
+    pelvisY -= 0.028;
+    footLX = -hipW - 0.068;
+    footRX = hipW + 0.068;
+    footLY += stampL * move.kickAmp * 0.56;
+    footRY += stampR * move.kickAmp * 0.56;
+    footPitchL = stampL * 0.32;
+    footPitchR = stampR * 0.32;
+  } else if (f === 5) {
+    // 5: Romantic Filmi Smooth Sway & Back-Point
+    const glide = Math.sin(cyc) * move.strideAmp * 0.78 * strideScale * mirrorSign;
+    pelvisX = glide * 0.65;
+    footLX = -hipW - 0.022 + glide * 0.45;
+    footRX = hipW + 0.022 + glide * 0.45;
+    footLZ = Math.max(0, Math.sin(cyc)) * 0.06;
+    footRZ = Math.max(0, -Math.sin(cyc)) * 0.06;
+    footLY += Math.max(0, -glide * 6) * 0.018;
+    footRY += Math.max(0, glide * 6) * 0.018;
+    footPitchL = Math.max(0, -Math.sin(cyc)) * 0.36;
+    footPitchR = Math.max(0, Math.sin(cyc)) * 0.36;
+  } else if (f === 6) {
+    // 6: Sad Ghazal / Viraha Heavy-Hearted Trailing Drag & Pause
+    const slowPull = Math.sin(cyc * 0.5);
+    pelvisX = slowPull * 0.045 * mirrorSign;
+    pelvisY -= 0.018;
+    footLX = -hipW - 0.025 + Math.max(0, slowPull) * 0.03;
+    footRX = hipW + 0.025 + Math.min(0, slowPull) * 0.03;
+    footLZ = 0.04 * slowPull;
+    footRZ = -0.04 * slowPull;
+    footPitchL = Math.max(0, -slowPull) * 0.25;
+    footPitchR = Math.max(0, slowPull) * 0.25;
+  } else if (f === 7) {
+    // 7: Lavani / Folk Playful Double-Step Skip
+    const skip = Math.abs(Math.sin(beatW));
+    pelvisY += skip * 0.024 * (isSad ? 0.2 : 1.0);
     if (weightShift >= 0) {
-      footLX -= weightOnRight * move.strideAmp * 0.50 * strideScale;
-      footLY += weightOnRight * move.kickAmp * (isGirl ? 0.52 : 0.70);
-      footLZ += weightOnRight * 0.10;
-      footPitchL = weightOnRight * 0.58;
+      footLX -= weightOnRight * 0.055;
+      footLY += weightOnRight * move.kickAmp * 0.65;
+      footLZ -= weightOnRight * 0.06;
+      footPitchL = weightOnRight * 0.55;
     } else {
-      footRX += weightOnLeft * move.strideAmp * 0.50 * strideScale;
-      footRY += weightOnLeft * move.kickAmp * (isGirl ? 0.52 : 0.70);
-      footRZ += weightOnLeft * 0.10;
-      footPitchR = weightOnLeft * 0.58;
+      footRX += weightOnLeft * 0.055;
+      footRY += weightOnLeft * move.kickAmp * 0.65;
+      footRZ -= weightOnLeft * 0.06;
+      footPitchR = weightOnLeft * 0.55;
     }
+  } else if (f === 8) {
+    // 8: Kathak Full Chakkar Spin Pivot Footwork (neat tight ankles while turning!)
+    footLX = -hipW - 0.012;
+    footRX = hipW + 0.012;
+    const stepSpin = Math.abs(Math.sin(beatW * 1.5));
+    footLY += stepSpin * 0.022;
+    footRY += (1 - stepSpin) * 0.022;
+    footPitchL = 0.28 * stepSpin;
+    footPitchR = 0.28 * (1 - stepSpin);
+  } else if (f === 9) {
+    // 9: Bollywood Hero / Heroine Confident Diagonal Strut & Pose
+    const strut = Math.sin(halfBeatW);
+    footLX = -hipW - 0.035;
+    footRX = hipW + 0.035;
+    footLZ = strut * 0.11 * strideScale;
+    footRZ = -strut * 0.11 * strideScale;
+    footLY += Math.max(0, strut) * 0.036;
+    footRY += Math.max(0, -strut) * 0.036;
+    footPitchL = Math.max(0, -strut) * 0.40;
+    footPitchR = Math.max(0, strut) * 0.40;
+  } else if (f === 10) {
+    // 10: Sufi / Soulful Deep Dip & Rising Sway
+    const dip = Math.pow(0.5 - 0.5 * Math.cos(cyc), 1.4);
+    pelvisY -= dip * 0.052;
+    pelvisX = Math.sin(cyc) * 0.058 * mirrorSign;
+    footLX = -hipW - 0.042;
+    footRX = hipW + 0.042;
+    footLZ = 0.035;
+    footRZ = -0.035;
+    footPitchL = dip * 0.30;
+    footPitchR = dip * 0.30;
   } else {
-    const glide = Math.sin(cyc) * move.strideAmp * 0.72 * strideScale * mirrorSign;
-    pelvisX += glide * 0.45;
-    footLX = -hipW - 0.016 + glide * 0.54;
-    footRX = hipW + 0.016 + glide * 0.54;
-    const liftL = Math.max(0, Math.cos(cyc));
-    const liftR = Math.max(0, -Math.cos(cyc));
-    footLY += liftL * 0.026;
-    footRY += liftR * 0.026;
-    footPitchL = liftL * 0.30;
-    footPitchR = liftR * 0.30;
+    // 11: Desi Dhol Groove Stomp & Outward Kick
+    if (weightShift >= 0) {
+      footLX -= weightOnRight * move.strideAmp * 0.56 * strideScale;
+      footLY += weightOnRight * move.kickAmp * (isGirl ? 0.58 : 0.78);
+      footLZ += weightOnRight * 0.11;
+      footPitchL = weightOnRight * 0.62;
+    } else {
+      footRX += weightOnLeft * move.strideAmp * 0.56 * strideScale;
+      footRY += weightOnLeft * move.kickAmp * (isGirl ? 0.58 : 0.78);
+      footRZ += weightOnLeft * 0.11;
+      footPitchR = weightOnLeft * 0.62;
+    }
   }
 
   footLY = Math.max(baseFloorAnkleY, footLY);
@@ -980,7 +1102,7 @@ export function evaluateDanceMovePose(
 
   const pelvis: Vec3 = { x: pelvisX, y: pelvisY, z: pelvisZ };
 
-  const hipTilt = (isGirl ? -0.026 : -0.012) * weightShift;
+  const hipTilt = (isGirl ? -0.028 : -0.014) * weightShift;
   const hipL = addVec3(pelvis, rotateY({ x: -hipW, y: -0.016 + hipTilt, z: 0 }, facingYaw));
   const hipR = addVec3(pelvis, rotateY({ x: hipW, y: -0.016 - hipTilt, z: 0 }, facingYaw));
 
@@ -997,20 +1119,20 @@ export function evaluateDanceMovePose(
   const legs = enforceSelfLegClearance(hipL, rawAnkleL, hipR, rawAnkleR, facingYaw);
 
   // Full Dynamic Body Movement: Spine S-Curve, Chest Pop, Ribcage Isolation & Shoulder Rock!
-  const torsoTwist = shapeWave(halfBeatW, move.sharpness * 0.82) * move.torsoTwistAmp * mirrorSign * (isSad ? 0.68 : 1.0);
+  const torsoTwist = shapeWave(halfBeatW, move.sharpness * 0.82) * move.torsoTwistAmp * mirrorSign * (isSad ? 0.65 : 1.0);
   const chestPopZ =
     move.style === 'hiphop'
-      ? Math.pow(Math.max(0, Math.sin(beatW)), 1.6) * 0.036 * eng
-      : Math.sin(beatW - 0.55) * 0.024 * eng;
+      ? Math.pow(Math.max(0, Math.sin(beatW)), 1.6) * 0.038 * eng
+      : Math.sin(beatW - 0.55) * 0.026 * eng;
   const ribSlideX =
-    shapeWave(halfBeatW - 0.35, 0.55) * (isGirl ? -0.056 : -0.044) * mirrorSign +
-    Math.sin(cyc) * 0.016;
-  const shoulderGrooveTilt = Math.sin(beatW) * move.shoulderPump * eng * (isGirl ? 1.45 : 1.85);
-  const torsoLeanX = ribSlideX * 1.45 + shoulderGrooveTilt;
+    shapeWave(halfBeatW - 0.35, 0.55) * (isGirl ? -0.062 : -0.048) * mirrorSign +
+    Math.sin(cyc) * 0.018;
+  const shoulderGrooveTilt = Math.sin(beatW) * move.shoulderPump * eng * (isGirl ? 1.50 : 1.88);
+  const torsoLeanX = ribSlideX * 1.48 + shoulderGrooveTilt;
   const torsoLeanZ =
     (move.style === 'hiphop'
       ? 0.068 + beatGroove * 0.85 + chestPopZ * 1.4
-      : Math.sin(cyc - 0.45) * 0.065 + beatGroove * 0.55) + (isSad ? 0.075 : isGirl ? -0.012 : 0.018);
+      : Math.sin(cyc - 0.45) * 0.068 + beatGroove * 0.58) + (isSad ? 0.085 : isGirl ? -0.012 : 0.018);
 
   const chestOffset = rotateY({ x: ribSlideX, y: 0.228 - Math.abs(torsoLeanZ) * 0.05, z: chestPopZ }, facingYaw);
   const chest: Vec3 = addVec3(pelvis, chestOffset);
@@ -1022,7 +1144,7 @@ export function evaluateDanceMovePose(
   // Neck & Head follow chest tilt + expressive wave delay (zero neck disconnection!)
   const neck: Vec3 = addVec3(chest, rotateYXZ({ x: 0, y: 0.084, z: 0.006 }, chestPitch, chestYaw, chestRoll));
   const headGlideX =
-    move.style === 'indian' ? shapeWave(beatW, 0.55) * (isGirl ? 0.028 : 0.018) * mirrorSign : 0;
+    move.style === 'indian' ? shapeWave(beatW, 0.58) * (isGirl ? 0.032 : 0.020) * mirrorSign : 0;
   const headOffset = rotateY({ x: headGlideX, y: 0.088, z: 0.014 }, facingYaw + headSpotBias);
   const head = addVec3(neck, headOffset);
 
@@ -1030,15 +1152,15 @@ export function evaluateDanceMovePose(
   const shoulderL = addVec3(chest, rotateYXZ({ x: -shoulderW, y: 0.008, z: 0 }, chestPitch, chestYaw, chestRoll));
   const shoulderR = addVec3(chest, rotateYXZ({ x: shoulderW, y: 0.008, z: 0 }, chestPitch, chestYaw, chestRoll));
 
-  // Fluid human arm choreography: elbow leads slightly before wrist follow-through (kept cleanly outside body!)
+  // Style-Specific Human Arm Choreography (Indian Mudras & Bollywood vs Hip-Hop vs Classic)
   const a = move.armId % 8;
-  const elbowLag = isGirl ? 0.28 : 0.06;
-  const wristLag = isGirl ? 0.56 : 0.18;
+  const elbowLag = isGirl ? 0.30 : 0.07;
+  const wristLag = isGirl ? 0.58 : 0.20;
   const elbowWaveA = shapeWave(beatW - elbowLag, move.sharpness * 0.85);
   const wristWaveA = shapeWave(beatW - wristLag, move.sharpness * 0.78);
   const elbowWaveB = shapeWave(halfBeatW - elbowLag, move.sharpness * 0.85) * mirrorSign;
   const wristWaveB = shapeWave(halfBeatW - wristLag, move.sharpness * 0.78) * mirrorSign;
-  const elev = move.armElevation * (isSad ? 0.78 : 1.0);
+  const elev = move.armElevation * (isSad ? 0.76 : 1.0);
   const spread = move.armSpread * (isGirl ? 1.08 : 0.98);
 
   let localEL: Vec3 = { x: -0.12, y: -0.05, z: 0.08 };
@@ -1046,15 +1168,89 @@ export function evaluateDanceMovePose(
   let localER: Vec3 = { x: 0.12, y: -0.05, z: 0.08 };
   let localWR: Vec3 = { x: 0.18, y: 0.06, z: 0.15 };
 
-  if (a === 0) {
-    if (move.style === 'indian') {
+  if (move.style === 'indian') {
+    if (a === 0) {
+      // Indian 0: Namaste -> Anjali Lotus Blossom Overhead/Outward
       const openE = 0.5 + 0.5 * Math.sin(cyc - elbowLag);
       const openW = 0.5 + 0.5 * Math.sin(cyc - wristLag);
-      localEL = { x: -0.10 - openE * 0.07, y: -0.04 + openE * 0.04, z: 0.11 };
-      localWL = { x: -0.07 - openW * 0.11, y: 0.03 + openW * 0.11, z: 0.19 };
-      localER = { x: 0.10 + openE * 0.07, y: -0.04 + openE * 0.04, z: 0.11 };
-      localWR = { x: 0.07 + openW * 0.11, y: 0.03 + openW * 0.11, z: 0.19 };
-    } else if (move.style === 'classic') {
+      localEL = { x: -0.10 - openE * 0.09, y: -0.03 + openE * 0.09, z: 0.12 };
+      localWL = { x: -0.06 - openW * 0.14, y: 0.04 + openW * 0.16, z: 0.19 };
+      localER = { x: 0.10 + openE * 0.09, y: -0.03 + openE * 0.09, z: 0.12 };
+      localWR = { x: 0.06 + openW * 0.14, y: 0.04 + openW * 0.16, z: 0.19 };
+    } else if (a === 1) {
+      // Indian 1: Bhangra Twin Raised Shoulders & Wrist Twists
+      const pump = Math.abs(Math.sin(beatW - elbowLag));
+      const twistW = Math.sin(beatW * 2 - wristLag) * 0.045;
+      localEL = { x: -0.15, y: 0.06 + pump * 0.06, z: 0.06 };
+      localWL = { x: -0.18 + twistW, y: 0.21 + pump * 0.07, z: 0.10 };
+      localER = { x: 0.15, y: 0.06 + pump * 0.06, z: 0.06 };
+      localWR = { x: 0.18 - twistW, y: 0.21 + pump * 0.07, z: 0.10 };
+    } else if (a === 2) {
+      // Indian 2: Kathak Peacock Overhead Frame + Classical Diagonal Extension
+      const fl = Math.sin(cyc - wristLag) * 0.05;
+      if (mirrorSign > 0) {
+        localEL = { x: -0.13, y: 0.12, z: 0.07 };
+        localWL = { x: -0.02 + fl, y: 0.24, z: 0.12 }; // High curved peacock arch over head!
+        localER = { x: 0.16, y: -0.01 + elbowWaveA * 0.05, z: 0.09 };
+        localWR = { x: 0.28, y: 0.06 + wristWaveA * 0.06, z: 0.14 }; // Wide graceful classical wrist!
+      } else {
+        localER = { x: 0.13, y: 0.12, z: 0.07 };
+        localWR = { x: 0.02 - fl, y: 0.24, z: 0.12 };
+        localEL = { x: -0.16, y: -0.01 + elbowWaveA * 0.05, z: 0.09 };
+        localWL = { x: -0.28, y: 0.06 + wristWaveA * 0.06, z: 0.14 };
+      }
+    } else if (a === 3) {
+      // Indian 3: Bollywood Thumka Hand-near-Hip + Flowing Wrist Wave
+      if (mirrorSign > 0) {
+        localEL = { x: -0.15, y: -0.09, z: 0.05 };
+        localWL = { x: -0.13, y: -0.17, z: 0.11 }; // Safely outside outer hip!
+        localER = { x: 0.14, y: 0.04 + elbowWaveA * 0.07, z: 0.12 };
+        localWR = { x: 0.22, y: 0.15 + wristWaveA * 0.09, z: 0.18 };
+      } else {
+        localER = { x: 0.15, y: -0.09, z: 0.05 };
+        localWR = { x: 0.13, y: -0.17, z: 0.11 };
+        localEL = { x: -0.14, y: 0.04 + elbowWaveA * 0.07, z: 0.12 };
+        localWL = { x: -0.22, y: 0.15 + wristWaveA * 0.09, z: 0.18 };
+      }
+    } else if (a === 4) {
+      // Indian 4: Garba Circular Sweeps & Twin Claps
+      const sweep = cyc - elbowLag;
+      const clap = Math.pow(Math.max(0, Math.sin(beatW - wristLag)), 2);
+      localEL = { x: -0.14 - (1 - clap) * 0.06, y: 0.02 + Math.sin(sweep) * 0.06, z: 0.12 };
+      localWL = { x: -0.07 - (1 - clap) * 0.14, y: 0.13 + clap * 0.06, z: 0.20 };
+      localER = { x: 0.14 + (1 - clap) * 0.06, y: 0.02 + Math.sin(sweep) * 0.06, z: 0.12 };
+      localWR = { x: 0.07 + (1 - clap) * 0.14, y: 0.13 + clap * 0.06, z: 0.20 };
+    } else if (a === 5) {
+      // Indian 5: Heart-Touch & Yearning Filmi Expression (Acting!)
+      const pulse = Math.sin(cyc) * 0.04;
+      if (mirrorSign > 0) {
+        localEL = { x: -0.11, y: -0.06, z: 0.13 };
+        localWL = { x: 0.02, y: -0.02, z: 0.20 }; // Soft palm near heart center (safely forward!)
+        localER = { x: 0.13, y: 0.01 + pulse, z: 0.15 };
+        localWR = { x: 0.16, y: 0.07 + pulse * 1.4, z: 0.25 }; // Expressive forward reach!
+      } else {
+        localER = { x: 0.11, y: -0.06, z: 0.13 };
+        localWR = { x: -0.02, y: -0.02, z: 0.20 };
+        localEL = { x: -0.13, y: 0.01 + pulse, z: 0.15 };
+        localWL = { x: -0.16, y: 0.07 + pulse * 1.4, z: 0.25 };
+      }
+    } else if (a === 6) {
+      // Indian 6: Bharatanatyam Asymmetrical Temple Mudra Geometry
+      const alt = Math.sin(halfBeatW - elbowLag) * mirrorSign;
+      localEL = { x: -0.17, y: 0.03 + alt * 0.06, z: 0.08 };
+      localWL = { x: -0.24, y: 0.12 - alt * 0.07, z: 0.14 };
+      localER = { x: 0.17, y: 0.03 - alt * 0.06, z: 0.08 };
+      localWR = { x: 0.24, y: 0.12 + alt * 0.07, z: 0.14 };
+    } else {
+      // Indian 7: Filmi Hero/Heroine Wide Open Romantic Spread
+      const swell = 0.5 + 0.5 * Math.sin(cyc - wristLag);
+      localEL = { x: -0.17 - swell * 0.04, y: 0.01 + swell * 0.04, z: 0.07 };
+      localWL = { x: -0.29 - swell * 0.05, y: 0.06 + swell * 0.09, z: 0.12 };
+      localER = { x: 0.17 + swell * 0.04, y: 0.01 + swell * 0.04, z: 0.07 };
+      localWR = { x: 0.29 + swell * 0.05, y: 0.06 + swell * 0.09, z: 0.12 };
+    }
+  } else if (a === 0) {
+    if (move.style === 'classic') {
       const side = role === 'boy' ? 1 : -1;
       localEL = { x: -0.14, y: 0.01 + elbowWaveB * 0.035, z: 0.10 };
       localWL = { x: -0.12 + side * 0.04, y: 0.10 + wristWaveA * 0.035, z: 0.18 };
@@ -1119,7 +1315,7 @@ export function evaluateDanceMovePose(
     localWR = { x: 0.08 + steerW * 0.07, y: 0.08 - steerW * 0.07, z: 0.20 };
   }
 
-  const wristFlourishY = Math.sin(beatW * 2 - wristLag) * 0.012 * move.wristFlourish;
+  const wristFlourishY = Math.sin(beatW * 2 - wristLag) * 0.014 * move.wristFlourish;
   localWL.y += wristFlourishY;
   localWR.y -= wristFlourishY;
 
@@ -1157,9 +1353,9 @@ export function evaluateDanceMovePose(
     neck,
     head,
     headTilt:
-      shapeWave(halfBeatW, move.sharpness * 0.72) * (isGirl ? 0.14 : 0.08) * mirrorSign +
-      (isSad ? (isGirl ? 0.09 : -0.07) : 0),
-    headNod: Math.sin(beatW) * move.headAccent * eng * 1.9 + (isSad ? 0.08 : 0),
+      shapeWave(halfBeatW, move.sharpness * 0.72) * (isGirl ? 0.16 : 0.09) * mirrorSign +
+      (isSad ? (isGirl ? 0.10 : -0.08) : 0),
+    headNod: Math.sin(beatW) * move.headAccent * eng * 1.9 + (isSad ? 0.09 : 0),
     headGlideX,
     shoulderL,
     elbowL: clampedL.elbow,
@@ -1180,8 +1376,8 @@ export function evaluateDanceMovePose(
     footPitchL,
     footPitchR,
     handMudra: isSad ? 'mudra' : move.handMudra,
-    smileIntensity: isSad ? 0.12 : emotion === 'romantic' ? 0.94 : 0.72 + move.energy * 0.28,
-    skirtSpinEnergy: Math.abs(move.turnCount) > 0.2 ? 0.9 : 0.36 + Math.abs(weightShift) * 0.42,
+    smileIntensity: isSad ? 0.12 : emotion === 'romantic' ? 0.94 : isJoyful ? 0.88 : 0.75,
+    skirtSpinEnergy: Math.abs(move.turnCount) > 0.2 ? 0.95 : 0.36 + Math.abs(weightShift) * 0.45,
   };
 
   return enforceSelfPoseClearance(basePose, isGirl);
@@ -1290,6 +1486,7 @@ export function applyCoupleChoreographyAndClearance(params: {
   duetMode: DuetMode;
   style: DanceStyle;
   emotion?: DanceEmotion;
+  storyAction?: DanceStoryAction;
   isPlaying: boolean;
   beatFloat: number;
   tSec: number;
@@ -1299,7 +1496,7 @@ export function applyCoupleChoreographyAndClearance(params: {
   boyOffset: Vec3;
   girlOffset: Vec3;
 } {
-  const { duetMode, style, isPlaying, beatFloat, tSec, emotion = 'romantic' } = params;
+  const { duetMode, style, isPlaying, beatFloat, tSec, emotion = 'romantic', storyAction } = params;
 
   const toWorld = (p: Vec3, o: Vec3): Vec3 => ({ x: p.x + o.x, y: p.y + o.y, z: p.z + o.z });
   const toLocal = (w: Vec3, o: Vec3): Vec3 => ({ x: w.x - o.x, y: w.y - o.y, z: w.z - o.z });
@@ -1310,13 +1507,13 @@ export function applyCoupleChoreographyAndClearance(params: {
   let boy = rotatePoseAroundY(params.boyPose, params.boyYawBias);
   let girl = rotatePoseAroundY(params.girlPose, params.girlYawBias);
 
-  // Enforce separation on ACTUAL world-space pelvis + chest centers (including pelvis sway!)
+  // Enforce separation on ACTUAL world-space pelvis + chest centers
   const bPelvisW0 = toWorld(boy.pelvis, bOff);
   const gPelvisW0 = toWorld(girl.pelvis, gOff);
   const dxP = bPelvisW0.x - gPelvisW0.x;
   const dzP = bPelvisW0.z - gPelvisW0.z;
   const bodyDist = Math.hypot(dxP, dzP);
-  const minBodyDist = duetMode === 'sync' || style === 'classic' ? 0.56 : 0.60;
+  const minBodyDist = duetMode === 'sync' || style === 'classic' ? 0.56 : 0.59;
   if (bodyDist < minBodyDist) {
     const push = (minBodyDist - bodyDist) * 0.5;
     const nx = bodyDist > 0.001 ? dxP / bodyDist : 1;
@@ -1327,7 +1524,7 @@ export function applyCoupleChoreographyAndClearance(params: {
     gOff.z -= nz * push;
   }
 
-  // Also ensure boy & girl feet never step onto or inside each other!
+  // Ensure boy & girl feet never step onto or inside each other
   for (const bA of [boy.ankleL, boy.ankleR]) {
     for (const gA of [girl.ankleL, girl.ankleR]) {
       const bAW = toWorld(bA, bOff);
@@ -1348,16 +1545,26 @@ export function applyCoupleChoreographyAndClearance(params: {
   }
 
   if (!isPlaying) {
-    boy = enforceSelfPoseClearance(rotatePoseAroundY(boy, -0.10), false);
-    girl = enforceSelfPoseClearance(rotatePoseAroundY(girl, 0.10), true);
+    boy = enforceSelfPoseClearance(rotatePoseAroundY(boy, -0.14), false);
+    girl = enforceSelfPoseClearance(rotatePoseAroundY(girl, 0.14), true);
     return { boyPose: boy, girlPose: girl, boyOffset: bOff, girlOffset: gOff };
   }
 
-  const phraseIdx = Math.floor(beatFloat / 8) % 6;
+  const activeStory: DanceStoryAction =
+    storyAction ||
+    (emotion === 'sad'
+      ? 'sad_longing'
+      : duetMode === 'partner_orbit'
+        ? 'orbit_circle'
+        : emotion === 'romantic'
+          ? 'romantic_gaze'
+          : 'celebration_sync');
+
   const phraseFrac = ((beatFloat / 8) % 1 + 1) % 1;
+  const subHalf = phraseFrac < 0.5 ? 0 : 1;
   const holdBlend =
-    Math.sin(Math.min(1, phraseFrac / 0.16) * Math.PI * 0.5) *
-    Math.sin(Math.min(1, (1 - phraseFrac) / 0.16) * Math.PI * 0.5);
+    Math.sin(Math.min(1, phraseFrac / 0.14) * Math.PI * 0.5) *
+    Math.sin(Math.min(1, (1 - phraseFrac) / 0.14) * Math.PI * 0.5);
 
   const gIsLeft = gOff.x <= bOff.x;
   const gChestW = toWorld(girl.chest, gOff);
@@ -1368,91 +1575,108 @@ export function applyCoupleChoreographyAndClearance(params: {
   const midX = (gShInW.x + bShInW.x) * 0.5;
   const midZ = Math.max(gChestW.z, bChestW.z) + 0.21;
 
-  const isSad = emotion === 'sad';
-  const isHandClaspPhrase = !isSad && (phraseIdx === 0 || phraseIdx === 1 || phraseIdx === 4);
+  const isHandClaspPhrase =
+    activeStory === 'hand_hold_sway' || activeStory === 'underarm_twirl';
 
-  if (isSad) {
-    // Heartfelt Sad-Song Lover Acting: tender eye contact, hand near heart, yearning reach toward partner!
+  if (activeStory === 'sad_longing') {
+    // Emotional Sad-Song Story Acting: first turn slightly in heartache, then look back tenderly reaching toward one another!
+    const gTurnYaw = subHalf === 0 ? (gIsLeft ? -0.22 : 0.22) : gIsLeft ? 0.42 : -0.42;
+    const bTurnYaw = subHalf === 0 ? (gIsLeft ? -0.36 : 0.36) : gIsLeft ? -0.44 : 0.44;
+    girl = rotatePoseAroundY(girl, gTurnYaw * holdBlend);
+    boy = rotatePoseAroundY(boy, bTurnYaw * holdBlend);
+
+    const gHeartW = toWorld(
+      addVec3(girl.chest, rotateY({ x: gIsLeft ? -0.02 : 0.02, y: -0.01, z: 0.18 }, girl.facingYaw)),
+      gOff
+    );
+    const bHeartW = toWorld(
+      addVec3(boy.chest, rotateY({ x: gIsLeft ? 0.02 : -0.02, y: -0.01, z: 0.18 }, boy.facingYaw)),
+      bOff
+    );
+    const reachY = (gChestW.y + bChestW.y) * 0.5 - 0.01 + Math.sin(tSec * 2.0) * 0.018;
+    const gYearnW: Vec3 = { x: midX - (gIsLeft ? 0.055 : -0.055), y: reachY, z: midZ + 0.03 };
+    const bYearnW: Vec3 = { x: midX + (gIsLeft ? 0.055 : -0.055), y: reachY + 0.015, z: midZ + 0.03 };
+
+    const gInnerIK = gIsLeft
+      ? solveArmIKTarget(girl.shoulderR, toLocal(gYearnW, gOff), girl.head, 1, 0.80 * holdBlend, girl.elbowR, girl.wristR)
+      : solveArmIKTarget(girl.shoulderL, toLocal(gYearnW, gOff), girl.head, -1, 0.80 * holdBlend, girl.elbowL, girl.wristL);
+    const gOuterIK = gIsLeft
+      ? solveArmIKTarget(girl.shoulderL, toLocal(gHeartW, gOff), girl.head, -1, 0.78 * holdBlend, girl.elbowL, girl.wristL)
+      : solveArmIKTarget(girl.shoulderR, toLocal(gHeartW, gOff), girl.head, 1, 0.78 * holdBlend, girl.elbowR, girl.wristR);
+    const bInnerIK = gIsLeft
+      ? solveArmIKTarget(boy.shoulderL, toLocal(bYearnW, bOff), boy.head, -1, 0.80 * holdBlend, boy.elbowL, boy.wristL)
+      : solveArmIKTarget(boy.shoulderR, toLocal(bYearnW, bOff), boy.head, 1, 0.80 * holdBlend, boy.elbowR, boy.wristR);
+    const bOuterIK = gIsLeft
+      ? solveArmIKTarget(boy.shoulderR, toLocal(bHeartW, bOff), boy.head, 1, 0.76 * holdBlend, boy.elbowR, boy.wristR)
+      : solveArmIKTarget(boy.shoulderL, toLocal(bHeartW, bOff), boy.head, -1, 0.76 * holdBlend, boy.elbowL, boy.wristL);
+
+    girl = gIsLeft
+      ? { ...girl, elbowR: gInnerIK.elbow, wristR: gInnerIK.wrist, elbowL: gOuterIK.elbow, wristL: gOuterIK.wrist, handMudra: 'mudra' }
+      : { ...girl, elbowL: gInnerIK.elbow, wristL: gInnerIK.wrist, elbowR: gOuterIK.elbow, wristR: gOuterIK.wrist, handMudra: 'mudra' };
+    boy = gIsLeft
+      ? { ...boy, elbowL: bInnerIK.elbow, wristL: bInnerIK.wrist, elbowR: bOuterIK.elbow, wristR: bOuterIK.wrist, handMudra: 'open_flare' }
+      : { ...boy, elbowR: bInnerIK.elbow, wristR: bInnerIK.wrist, elbowL: bOuterIK.elbow, wristL: bOuterIK.wrist, handMudra: 'open_flare' };
+  } else if (activeStory === 'heart_confession') {
+    // Boy confesses love with hand over heart & welcoming palm; Girl turns toward him with shy Indian mudra!
+    const faceIn = 0.42 * holdBlend;
+    girl = rotatePoseAroundY(girl, gIsLeft ? faceIn : -faceIn);
+    boy = rotatePoseAroundY(boy, gIsLeft ? -faceIn * 1.15 : faceIn * 1.15);
+
+    const bHeartW = toWorld(
+      addVec3(boy.chest, rotateY({ x: gIsLeft ? 0.02 : -0.02, y: 0.0, z: 0.18 }, boy.facingYaw)),
+      bOff
+    );
+    const bWelcomeW: Vec3 = {
+      x: midX + (gIsLeft ? 0.04 : -0.04),
+      y: bChestW.y - 0.04,
+      z: midZ + 0.04,
+    };
+    const bHeartIK = gIsLeft
+      ? solveArmIKTarget(boy.shoulderR, toLocal(bHeartW, bOff), boy.head, 1, 0.82 * holdBlend, boy.elbowR, boy.wristR)
+      : solveArmIKTarget(boy.shoulderL, toLocal(bHeartW, bOff), boy.head, -1, 0.82 * holdBlend, boy.elbowL, boy.wristL);
+    const bOfferIK = gIsLeft
+      ? solveArmIKTarget(boy.shoulderL, toLocal(bWelcomeW, bOff), boy.head, -1, 0.80 * holdBlend, boy.elbowL, boy.wristL)
+      : solveArmIKTarget(boy.shoulderR, toLocal(bWelcomeW, bOff), boy.head, 1, 0.80 * holdBlend, boy.elbowR, boy.wristR);
+
+    boy = gIsLeft
+      ? { ...boy, elbowL: bOfferIK.elbow, wristL: bOfferIK.wrist, elbowR: bHeartIK.elbow, wristR: bHeartIK.wrist, handMudra: 'open_flare' }
+      : { ...boy, elbowR: bOfferIK.elbow, wristR: bOfferIK.wrist, elbowL: bHeartIK.elbow, wristL: bHeartIK.wrist, handMudra: 'open_flare' };
+    girl = {
+      ...girl,
+      headTilt: girl.headTilt + (gIsLeft ? -0.14 : 0.14) * holdBlend,
+      handMudra: 'mudra',
+    };
+  } else if (activeStory === 'hand_hold_sway') {
+    // Intimate angled partner sway holding inner hands gracefully in safe front space
     const faceIn = 0.34 * holdBlend;
     girl = rotatePoseAroundY(girl, gIsLeft ? faceIn : -faceIn);
     boy = rotatePoseAroundY(boy, gIsLeft ? -faceIn : faceIn);
 
-    const gHeartTargetW = toWorld(
-      addVec3(girl.chest, rotateY({ x: gIsLeft ? -0.02 : 0.02, y: -0.015, z: 0.17 }, girl.facingYaw)),
-      gOff
-    );
-    const bHeartTargetW = toWorld(
-      addVec3(boy.chest, rotateY({ x: gIsLeft ? 0.02 : -0.02, y: -0.015, z: 0.18 }, boy.facingYaw)),
-      bOff
-    );
-    const reachY = (gChestW.y + bChestW.y) * 0.5 - 0.01 + Math.sin(tSec * 2.1) * 0.02;
-    const gYearnW: Vec3 = { x: midX - (gIsLeft ? 0.055 : -0.055), y: reachY, z: midZ + 0.03 };
-    const bYearnW: Vec3 = { x: midX + (gIsLeft ? 0.055 : -0.055), y: reachY + 0.02, z: midZ + 0.03 };
-
-    if (phraseIdx % 2 === 0) {
-      // Girl expresses emotion (hand near heart + reaching to boy); Boy listens & reaches gently
-      const gInnerIK = gIsLeft
-        ? solveArmIKTarget(girl.shoulderR, toLocal(gYearnW, gOff), girl.head, 1, 0.78 * holdBlend, girl.elbowR, girl.wristR)
-        : solveArmIKTarget(girl.shoulderL, toLocal(gYearnW, gOff), girl.head, -1, 0.78 * holdBlend, girl.elbowL, girl.wristL);
-      const gOuterIK = gIsLeft
-        ? solveArmIKTarget(girl.shoulderL, toLocal(gHeartTargetW, gOff), girl.head, -1, 0.75 * holdBlend, girl.elbowL, girl.wristL)
-        : solveArmIKTarget(girl.shoulderR, toLocal(gHeartTargetW, gOff), girl.head, 1, 0.75 * holdBlend, girl.elbowR, girl.wristR);
-      const bInnerIK = gIsLeft
-        ? solveArmIKTarget(boy.shoulderL, toLocal(bYearnW, bOff), boy.head, -1, 0.76 * holdBlend, boy.elbowL, boy.wristL)
-        : solveArmIKTarget(boy.shoulderR, toLocal(bYearnW, bOff), boy.head, 1, 0.76 * holdBlend, boy.elbowR, boy.wristR);
-      girl = gIsLeft
-        ? { ...girl, elbowR: gInnerIK.elbow, wristR: gInnerIK.wrist, elbowL: gOuterIK.elbow, wristL: gOuterIK.wrist, handMudra: 'mudra' }
-        : { ...girl, elbowL: gInnerIK.elbow, wristL: gInnerIK.wrist, elbowR: gOuterIK.elbow, wristR: gOuterIK.wrist, handMudra: 'mudra' };
-      boy = gIsLeft
-        ? { ...boy, elbowL: bInnerIK.elbow, wristL: bInnerIK.wrist, handMudra: 'open_flare' }
-        : { ...boy, elbowR: bInnerIK.elbow, wristR: bInnerIK.wrist, handMudra: 'open_flare' };
-    } else {
-      // Boy acts out heartfelt lyrics to girl (hand near heart + tender reach)
-      const bOuterIK = gIsLeft
-        ? solveArmIKTarget(boy.shoulderR, toLocal(bHeartTargetW, bOff), boy.head, 1, 0.75 * holdBlend, boy.elbowR, boy.wristR)
-        : solveArmIKTarget(boy.shoulderL, toLocal(bHeartTargetW, bOff), boy.head, -1, 0.75 * holdBlend, boy.elbowL, boy.wristL);
-      const bInnerIK = gIsLeft
-        ? solveArmIKTarget(boy.shoulderL, toLocal(bYearnW, bOff), boy.head, -1, 0.78 * holdBlend, boy.elbowL, boy.wristL)
-        : solveArmIKTarget(boy.shoulderR, toLocal(bYearnW, bOff), boy.head, 1, 0.78 * holdBlend, boy.elbowR, boy.wristR);
-      const gInnerIK = gIsLeft
-        ? solveArmIKTarget(girl.shoulderR, toLocal(gYearnW, gOff), girl.head, 1, 0.72 * holdBlend, girl.elbowR, girl.wristR)
-        : solveArmIKTarget(girl.shoulderL, toLocal(gYearnW, gOff), girl.head, -1, 0.72 * holdBlend, girl.elbowL, girl.wristL);
-      boy = gIsLeft
-        ? { ...boy, elbowL: bInnerIK.elbow, wristL: bInnerIK.wrist, elbowR: bOuterIK.elbow, wristR: bOuterIK.wrist, handMudra: 'open_flare' }
-        : { ...boy, elbowR: bInnerIK.elbow, wristR: bInnerIK.wrist, elbowL: bOuterIK.elbow, wristL: bOuterIK.wrist, handMudra: 'open_flare' };
-      girl = gIsLeft
-        ? { ...girl, elbowR: gInnerIK.elbow, wristR: gInnerIK.wrist, handMudra: 'mudra' }
-        : { ...girl, elbowL: gInnerIK.elbow, wristL: gInnerIK.wrist, handMudra: 'mudra' };
-    }
-  } else if (phraseIdx === 0) {
-    const faceIn = 0.24 * holdBlend;
-    girl = rotatePoseAroundY(girl, gIsLeft ? faceIn : -faceIn);
-    boy = rotatePoseAroundY(boy, gIsLeft ? -faceIn : faceIn);
-
-    const claspY = (gChestW.y + bChestW.y) * 0.5 - 0.06 + Math.sin(tSec * 3.2) * 0.025;
-    const gTargetW: Vec3 = { x: midX - (gIsLeft ? 0.024 : -0.024), y: claspY, z: midZ };
-    const bTargetW: Vec3 = { x: midX + (gIsLeft ? 0.024 : -0.024), y: claspY + 0.008, z: midZ };
-
+    const claspY = (gChestW.y + bChestW.y) * 0.5 - 0.04 + Math.sin(tSec * 2.8) * 0.025;
+    const gTargetW: Vec3 = { x: midX - (gIsLeft ? 0.022 : -0.022), y: claspY, z: midZ };
+    const bTargetW: Vec3 = { x: midX + (gIsLeft ? 0.022 : -0.022), y: claspY + 0.008, z: midZ };
     if (gIsLeft) {
-      const gIK = solveArmIKTarget(girl.shoulderR, toLocal(gTargetW, gOff), girl.head, 1, 0.78 * holdBlend, girl.elbowR, girl.wristR);
-      const bIK = solveArmIKTarget(boy.shoulderL, toLocal(bTargetW, bOff), boy.head, -1, 0.78 * holdBlend, boy.elbowL, boy.wristL);
-      girl = { ...girl, elbowR: gIK.elbow, wristR: gIK.wrist };
-      boy = { ...boy, elbowL: bIK.elbow, wristL: bIK.wrist };
+      const gIK = solveArmIKTarget(girl.shoulderR, toLocal(gTargetW, gOff), girl.head, 1, 0.82 * holdBlend, girl.elbowR, girl.wristR);
+      const bIK = solveArmIKTarget(boy.shoulderL, toLocal(bTargetW, bOff), boy.head, -1, 0.82 * holdBlend, boy.elbowL, boy.wristL);
+      girl = { ...girl, elbowR: gIK.elbow, wristR: gIK.wrist, handMudra: 'open_flare' };
+      boy = { ...boy, elbowL: bIK.elbow, wristL: bIK.wrist, handMudra: 'open_flare' };
     } else {
-      const gIK = solveArmIKTarget(girl.shoulderL, toLocal(gTargetW, gOff), girl.head, -1, 0.78 * holdBlend, girl.elbowL, girl.wristL);
-      const bIK = solveArmIKTarget(boy.shoulderR, toLocal(bTargetW, bOff), boy.head, 1, 0.78 * holdBlend, boy.elbowR, boy.wristR);
-      girl = { ...girl, elbowL: gIK.elbow, wristL: gIK.wrist };
-      boy = { ...boy, elbowR: bIK.elbow, wristR: bIK.wrist };
+      const gIK = solveArmIKTarget(girl.shoulderL, toLocal(gTargetW, gOff), girl.head, -1, 0.82 * holdBlend, girl.elbowL, girl.wristL);
+      const bIK = solveArmIKTarget(boy.shoulderR, toLocal(bTargetW, bOff), boy.head, 1, 0.82 * holdBlend, boy.elbowR, boy.wristR);
+      girl = { ...girl, elbowL: gIK.elbow, wristL: gIK.wrist, handMudra: 'open_flare' };
+      boy = { ...boy, elbowR: bIK.elbow, wristR: bIK.wrist, handMudra: 'open_flare' };
     }
-  } else if (phraseIdx === 1) {
+  } else if (activeStory === 'underarm_twirl') {
+    // Boy holds romantic arch overhead while Girl spins cleanly in Bollywood/Kathak twirl!
     const archX = (gChestW.x + bChestW.x) * 0.5;
     const archY = Math.max(girl.head.y + gOff.y, boy.head.y + bOff.y) + 0.16;
     const archZ = Math.max(gChestW.z, bChestW.z) + 0.14;
-    const gTargetW: Vec3 = { x: archX - (gIsLeft ? 0.024 : -0.024), y: archY, z: archZ };
-    const bTargetW: Vec3 = { x: archX + (gIsLeft ? 0.024 : -0.024), y: archY + 0.015, z: archZ };
+    const gTargetW: Vec3 = { x: archX - (gIsLeft ? 0.022 : -0.022), y: archY, z: archZ };
+    const bTargetW: Vec3 = { x: archX + (gIsLeft ? 0.022 : -0.022), y: archY + 0.015, z: archZ };
 
     const spinTheta = Math.sin(phraseFrac * Math.PI) * Math.PI * 2;
-    girl = rotatePoseAroundY(girl, spinTheta * 0.65);
+    girl = rotatePoseAroundY(girl, spinTheta * 0.72);
+    boy = rotatePoseAroundY(boy, (gIsLeft ? -0.28 : 0.28) * holdBlend);
 
     if (gIsLeft) {
       const gIK = solveArmIKTarget(girl.shoulderR, toLocal(gTargetW, gOff), girl.head, 1, 0.80 * holdBlend, girl.elbowR, girl.wristR);
@@ -1465,48 +1689,26 @@ export function applyCoupleChoreographyAndClearance(params: {
       girl = { ...girl, elbowL: gIK.elbow, wristL: gIK.wrist, handMudra: 'open_flare' };
       boy = { ...boy, elbowR: bIK.elbow, wristR: bIK.wrist, handMudra: 'open_flare' };
     }
-  } else if (phraseIdx === 2) {
-    // Romantic face-to-face gaze with clean front open promenade hold (safely clear of torsos!)
-    const faceIn = 0.32 * holdBlend;
+  } else if (activeStory === 'playful_tease') {
+    // Flirty Bollywood call-and-response: Girl dances cheekily forward with playful glance, Boy responds!
+    const gYaw = (gIsLeft ? 0.28 : -0.28) * holdBlend;
+    const bYaw = (gIsLeft ? -0.38 : 0.38) * holdBlend;
+    girl = rotatePoseAroundY(girl, gYaw);
+    boy = rotatePoseAroundY(boy, bYaw);
+  } else if (activeStory === 'romantic_gaze') {
+    // Tender eye contact & angled duet mirroring so Indian mudras & love feel palpable
+    const faceIn = 0.34 * holdBlend;
     girl = rotatePoseAroundY(girl, gIsLeft ? faceIn : -faceIn);
     boy = rotatePoseAroundY(boy, gIsLeft ? -faceIn : faceIn);
-
-    const gPromoW: Vec3 = { x: midX - (gIsLeft ? 0.05 : -0.05), y: (gChestW.y + bChestW.y) * 0.5 - 0.03, z: midZ + 0.04 };
-    const bPromoW: Vec3 = { x: midX + (gIsLeft ? 0.05 : -0.05), y: (gChestW.y + bChestW.y) * 0.5 - 0.02, z: midZ + 0.04 };
-    if (gIsLeft) {
-      const gIK = solveArmIKTarget(girl.shoulderR, toLocal(gPromoW, gOff), girl.head, 1, 0.72 * holdBlend, girl.elbowR, girl.wristR);
-      const bIK = solveArmIKTarget(boy.shoulderL, toLocal(bPromoW, bOff), boy.head, -1, 0.72 * holdBlend, boy.elbowL, boy.wristL);
-      girl = { ...girl, elbowR: gIK.elbow, wristR: gIK.wrist };
-      boy = { ...boy, elbowL: bIK.elbow, wristL: bIK.wrist };
-    } else {
-      const gIK = solveArmIKTarget(girl.shoulderL, toLocal(gPromoW, gOff), girl.head, -1, 0.72 * holdBlend, girl.elbowL, girl.wristL);
-      const bIK = solveArmIKTarget(boy.shoulderR, toLocal(bPromoW, bOff), boy.head, 1, 0.72 * holdBlend, boy.elbowR, boy.wristR);
-      girl = { ...girl, elbowL: gIK.elbow, wristL: gIK.wrist };
-      boy = { ...boy, elbowR: bIK.elbow, wristR: bIK.wrist };
-    }
-  } else if (phraseIdx === 3) {
-    const faceIn = 0.24 * holdBlend;
+  } else if (activeStory === 'orbit_circle') {
+    const faceIn = 0.28 * holdBlend;
     girl = rotatePoseAroundY(girl, gIsLeft ? faceIn : -faceIn);
     boy = rotatePoseAroundY(boy, gIsLeft ? -faceIn : faceIn);
-  } else if (phraseIdx === 4) {
-    const swayY = (gChestW.y + bChestW.y) * 0.5 - 0.03 + Math.cos(tSec * 2.8) * 0.03;
-    const gHandTarget: Vec3 = { x: midX - (gIsLeft ? 0.024 : -0.024), y: swayY, z: midZ + 0.05 };
-    const bHandTarget: Vec3 = { x: midX + (gIsLeft ? 0.024 : -0.024), y: swayY + 0.01, z: midZ + 0.05 };
-    if (gIsLeft) {
-      const gIK = solveArmIKTarget(girl.shoulderR, toLocal(gHandTarget, gOff), girl.head, 1, 0.76 * holdBlend, girl.elbowR, girl.wristR);
-      const bIK = solveArmIKTarget(boy.shoulderL, toLocal(bHandTarget, bOff), boy.head, -1, 0.76 * holdBlend, boy.elbowL, boy.wristL);
-      girl = { ...girl, elbowR: gIK.elbow, wristR: gIK.wrist, handMudra: 'mudra' };
-      boy = { ...boy, elbowL: bIK.elbow, wristL: bIK.wrist, handMudra: 'open_flare' };
-    } else {
-      const gIK = solveArmIKTarget(girl.shoulderL, toLocal(gHandTarget, gOff), girl.head, -1, 0.76 * holdBlend, girl.elbowL, girl.wristL);
-      const bIK = solveArmIKTarget(boy.shoulderR, toLocal(bHandTarget, bOff), boy.head, 1, 0.76 * holdBlend, boy.elbowR, boy.wristR);
-      girl = { ...girl, elbowL: gIK.elbow, wristL: gIK.wrist, handMudra: 'mudra' };
-      boy = { ...boy, elbowR: bIK.elbow, wristR: bIK.wrist, handMudra: 'open_flare' };
-    }
   } else {
-    const girlTurn = Math.sin(phraseFrac * Math.PI) * 0.55;
-    girl = rotatePoseAroundY(girl, gIsLeft ? girlTurn : -girlTurn);
-    boy = rotatePoseAroundY(boy, gIsLeft ? -0.24 * holdBlend : 0.24 * holdBlend);
+    // celebration_sync: Joyful front-facing duet with periodic warm partner glances!
+    const glance = Math.sin(phraseFrac * Math.PI) * 0.20;
+    girl = rotatePoseAroundY(girl, gIsLeft ? glance : -glance);
+    boy = rotatePoseAroundY(boy, gIsLeft ? -glance : glance);
   }
 
   // Push upper-arm, elbow, forearm-mid, wrist & fingertips completely clear of partner's head, torso/shoulders & legs!

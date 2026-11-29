@@ -8,6 +8,7 @@ import {
   DanceMoveDef,
   DancerSkeletonPose,
   DanceSectionCue,
+  DanceStoryAction,
   evaluateDanceMovePose,
   evaluateIdlePose,
   getDanceMove,
@@ -28,7 +29,7 @@ interface DanceStageOverlayProps {
 }
 
 const PLAN_MEMORY_CACHE = new Map<string, DanceChoreographyPlan>();
-const SESSION_CACHE_PREFIX = 'vtr_dance_plan_v2_';
+const SESSION_CACHE_PREFIX = 'vtr_dance_plan_v3_';
 
 function makeTrackCacheKey(track: NonNullable<AudioPlaybackSync['track']>): string {
   return `${track.id}|${track.src || ''}|${track.melodyPreset || ''}|${Math.round(track.durationSec || 0)}`;
@@ -313,6 +314,7 @@ export function DanceStageOverlay({
 
       let activeStyle = activePlan?.primaryStyle ?? 'indian';
       let activeEmotion: DanceEmotion = activePlan?.storyMood ?? 'romantic';
+      let activeStoryAction: DanceStoryAction | undefined;
       let beatFloat = 0;
       let liveEnergy = 0.25;
       let duetMode: DanceSectionCue['duetMode'] = 'sync';
@@ -327,6 +329,7 @@ export function DanceStageOverlay({
         const sec = findActiveSection(activePlan, songTimeSec);
         activeStyle = sec.style;
         activeEmotion = sec.emotion ?? activePlan.storyMood ?? 'romantic';
+        activeStoryAction = sec.storyAction;
         duetMode = sec.duetMode;
         cameraMode = sec.cameraMode;
         liveEnergy = sampleEnergyCurve(activePlan, songTimeSec, sec.energy);
@@ -336,10 +339,24 @@ export function DanceStageOverlay({
           (songTimeSec - activePlan.beatOffsetSec) * (activePlan.bpm / 60) * sec.tempoMultiplier
         );
 
-        // Alternate smoothly between main & alternate moves every 8 beats
-        const phraseToggle = Math.floor(beatFloat / 8) % 2 === 1;
-        const bIdx = phraseToggle ? sec.altBoyMoveIndex : sec.boyMoveIndex;
-        const gIdx = phraseToggle ? sec.altGirlMoveIndex : sec.girlMoveIndex;
+        // Progressive 4-phrase story choreography within each section so steps don't repeat endlessly!
+        const subPhrase = Math.floor(beatFloat / 8) % 4;
+        const bIdx =
+          subPhrase === 0
+            ? sec.boyMoveIndex
+            : subPhrase === 1
+              ? sec.altBoyMoveIndex
+              : subPhrase === 2
+                ? (sec.boyMoveIndex + 16) % 96
+                : (sec.altBoyMoveIndex + 8) % 96;
+        const gIdx =
+          subPhrase === 0
+            ? sec.girlMoveIndex
+            : subPhrase === 1
+              ? sec.altGirlMoveIndex
+              : subPhrase === 2
+                ? (sec.girlMoveIndex + 8) % 96
+                : (sec.altGirlMoveIndex + 16) % 96;
 
         const boyMove: DanceMoveDef = getDanceMove(sec.style, bIdx);
         const girlMove: DanceMoveDef = getDanceMove(sec.style, gIdx);
@@ -355,8 +372,8 @@ export function DanceStageOverlay({
 
         if (sec.duetMode === 'call_response') {
           const isBoyLead = Math.floor(beatFloat / 4) % 2 === 0;
-          boyEng = isBoyLead ? liveEnergy : liveEnergy * 0.42;
-          girlEng = isBoyLead ? liveEnergy * 0.42 : liveEnergy;
+          boyEng = isBoyLead ? liveEnergy : liveEnergy * 0.45;
+          girlEng = isBoyLead ? liveEnergy * 0.45 : liveEnergy;
         } else if (sec.duetMode === 'boy_lead') {
           girlBeat = beatFloat - 0.25;
         } else if (sec.duetMode === 'girl_lead') {
@@ -414,7 +431,13 @@ export function DanceStageOverlay({
       girlTransition.lastPose = finalGirlPose;
 
       // Partner stage positioning, interactive couple choreography & collision clearance
-      const placement = computeDuetPartnerPlacement(duetMode, isActivelyDancing, beatFloat, tSec);
+      const placement = computeDuetPartnerPlacement(
+        duetMode,
+        isActivelyDancing,
+        beatFloat,
+        tSec,
+        activeStoryAction
+      );
       const couple = applyCoupleChoreographyAndClearance({
         boyPose: finalBoyPose,
         girlPose: finalGirlPose,
@@ -425,12 +448,13 @@ export function DanceStageOverlay({
         duetMode,
         style: activeStyle,
         emotion: activeEmotion,
+        storyAction: activeStoryAction,
         isPlaying: isActivelyDancing,
         beatFloat,
         tSec,
       });
 
-      // Update dynamic 3D virtual camera
+      // Calm tripod 3D camera
       const targetCam = computeCamera3DTarget(
         cameraMode,
         isActivelyDancing,

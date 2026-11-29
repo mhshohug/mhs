@@ -3333,6 +3333,15 @@ async function startServer() {
   // ============================================================================
   type DanceStyleServer = 'indian' | 'hiphop' | 'freestyle' | 'classic';
   type DanceEmotionServer = 'romantic' | 'sad' | 'joyful' | 'energetic';
+  type DanceStoryActionServer =
+    | 'romantic_gaze'
+    | 'hand_hold_sway'
+    | 'underarm_twirl'
+    | 'sad_longing'
+    | 'heart_confession'
+    | 'playful_tease'
+    | 'celebration_sync'
+    | 'orbit_circle';
   type DuetModeServer =
     | 'sync'
     | 'mirror'
@@ -3363,6 +3372,7 @@ async function startServer() {
     duetMode: DuetModeServer;
     cameraMode: DanceCameraModeServer;
     emotion?: DanceEmotionServer;
+    storyAction?: DanceStoryActionServer;
     lyricCue?: string;
   }
 
@@ -3380,7 +3390,7 @@ async function startServer() {
     sections: DanceSectionCueServer[];
   }
 
-  const DANCE_CHOREO_CACHE_FILE = '/tmp/vtr_dance_choreo_cache_v2.json';
+  const DANCE_CHOREO_CACHE_FILE = '/tmp/vtr_dance_choreo_cache_v3.json';
   const DANCE_CHOREO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
   const danceChoreoMemoryCache = new Map<
     string,
@@ -3567,6 +3577,16 @@ async function startServer() {
   ): DanceChoreographyPlanServer {
     const validStyles: DanceStyleServer[] = ['indian', 'hiphop', 'freestyle', 'classic'];
     const validEmotions: DanceEmotionServer[] = ['romantic', 'sad', 'joyful', 'energetic'];
+    const validStoryActions: DanceStoryActionServer[] = [
+      'romantic_gaze',
+      'hand_hold_sway',
+      'underarm_twirl',
+      'sad_longing',
+      'heart_confession',
+      'playful_tease',
+      'celebration_sync',
+      'orbit_circle',
+    ];
     const validDuets: DuetModeServer[] = [
       'sync',
       'mirror',
@@ -3589,6 +3609,8 @@ async function startServer() {
       validStyles.includes(v as DanceStyleServer) ? (v as DanceStyleServer) : fallback;
     const pickEmotion = (v: unknown, fallback: DanceEmotionServer): DanceEmotionServer =>
       validEmotions.includes(v as DanceEmotionServer) ? (v as DanceEmotionServer) : fallback;
+    const pickStoryAction = (v: unknown, fallback: DanceStoryActionServer): DanceStoryActionServer =>
+      validStoryActions.includes(v as DanceStoryActionServer) ? (v as DanceStoryActionServer) : fallback;
     const pickDuet = (v: unknown, fallback: DuetModeServer): DuetModeServer =>
       validDuets.includes(v as DuetModeServer) ? (v as DuetModeServer) : fallback;
     const pickCamera = (v: unknown, fallback: DanceCameraModeServer): DanceCameraModeServer =>
@@ -3611,11 +3633,21 @@ async function startServer() {
     const songMoodBn =
       typeof raw.songMoodBn === 'string' && raw.songMoodBn.trim()
         ? raw.songMoodBn.trim().slice(0, 60)
-        : 'সুর ও কথার তালে যুগল ডান্স';
+        : 'গানের কথা ও সুরে যুগল ডান্স';
     const lyricsSummary =
       typeof raw.lyricsSummary === 'string' && raw.lyricsSummary.trim()
         ? raw.lyricsSummary.trim().slice(0, 140)
         : undefined;
+
+    const defaultStoryByEmotion = (em: DanceEmotionServer, idx: number): DanceStoryActionServer => {
+      if (em === 'sad') {
+        return (['sad_longing', 'heart_confession', 'romantic_gaze', 'hand_hold_sway'] as DanceStoryActionServer[])[idx % 4];
+      }
+      if (em === 'romantic') {
+        return (['heart_confession', 'hand_hold_sway', 'underarm_twirl', 'romantic_gaze', 'playful_tease'] as DanceStoryActionServer[])[idx % 5];
+      }
+      return (['celebration_sync', 'playful_tease', 'orbit_circle', 'underarm_twirl'] as DanceStoryActionServer[])[idx % 4];
+    };
 
     const rawSections = Array.isArray(raw.sections) ? raw.sections : [];
     const sorted = rawSections
@@ -3626,7 +3658,8 @@ async function startServer() {
         const multNum = Number(s.tempoMultiplier);
         const tempoMultiplier: 0.5 | 1 | 2 = multNum === 0.5 ? 0.5 : multNum === 2 ? 2 : 1;
         const energyNum = Number(s.energy);
-        const fallbackStyle: DanceStyleServer = idx % 2 === 0 ? primaryStyle : primaryStyle === 'indian' ? 'hiphop' : 'indian';
+        const secEmotion = pickEmotion(s.emotion, storyMood);
+        const fallbackStyle: DanceStyleServer = 'indian';
         return {
           startSec: st,
           endSec: Math.min(totalDur, en),
@@ -3637,13 +3670,14 @@ async function startServer() {
           style: pickStyle(s.style, fallbackStyle),
           energy: Number.isFinite(energyNum) ? Math.max(0.2, Math.min(1, energyNum)) : 0.72,
           tempoMultiplier,
-          boyMoveIndex: clampMove(s.boyMoveIndex, (idx * 17) % 96),
+          boyMoveIndex: clampMove(s.boyMoveIndex, (idx * 17 + 2) % 96),
           girlMoveIndex: clampMove(s.girlMoveIndex, (idx * 23 + 5) % 96),
           altBoyMoveIndex: clampMove(s.altBoyMoveIndex, (idx * 31 + 11) % 96),
           altGirlMoveIndex: clampMove(s.altGirlMoveIndex, (idx * 37 + 19) % 96),
           duetMode: pickDuet(s.duetMode, validDuets[idx % validDuets.length]),
-          cameraMode: pickCamera(s.cameraMode, validCameras[idx % validCameras.length]),
-          emotion: pickEmotion(s.emotion, storyMood),
+          cameraMode: pickCamera(s.cameraMode, idx % 3 === 1 ? 'medium_groove' : 'wide_two_shot'),
+          emotion: secEmotion,
+          storyAction: pickStoryAction(s.storyAction, defaultStoryByEmotion(secEmotion, idx)),
           lyricCue:
             typeof s.lyricCue === 'string' && s.lyricCue.trim()
               ? s.lyricCue.trim().slice(0, 80)
@@ -3669,22 +3703,23 @@ async function startServer() {
 
     if (normalized.length === 0) {
       const span = totalDur / 4;
-      const stylesCycle: DanceStyleServer[] = [primaryStyle === 'hiphop' ? 'hiphop' : 'indian', 'hiphop', 'indian', 'hiphop'];
+      const fallbackIndianMoves = [45, 19, 28, 7];
       for (let i = 0; i < 4; i++) {
         normalized.push({
           startSec: Number((i * span).toFixed(2)),
           endSec: Number(((i + 1) * span).toFixed(2)),
           label: `Part ${i + 1}`,
-          style: stylesCycle[i],
-          energy: i === 2 ? 0.9 : 0.72,
+          style: 'indian',
+          energy: i === 2 ? 0.88 : 0.70,
           tempoMultiplier: 1,
-          boyMoveIndex: (i * 19 + 3) % 96,
-          girlMoveIndex: (i * 23 + 7) % 96,
-          altBoyMoveIndex: (i * 29 + 13) % 96,
-          altGirlMoveIndex: (i * 31 + 17) % 96,
+          boyMoveIndex: fallbackIndianMoves[i],
+          girlMoveIndex: (fallbackIndianMoves[i] + 8) % 96,
+          altBoyMoveIndex: (fallbackIndianMoves[i] + 24) % 96,
+          altGirlMoveIndex: (fallbackIndianMoves[i] + 32) % 96,
           duetMode: validDuets[i % validDuets.length],
-          cameraMode: validCameras[i % validCameras.length],
+          cameraMode: i === 1 ? 'medium_groove' : 'wide_two_shot',
           emotion: storyMood,
+          storyAction: defaultStoryByEmotion(storyMood, i),
         });
       }
     }
@@ -3752,7 +3787,7 @@ async function startServer() {
 
     const cacheKey = crypto
       .createHash('sha1')
-      .update(`dance_v2|${title.toLowerCase()}|${src}|${melodyPreset}|${Math.round(requestedDur)}|${lyricsFingerprint}`)
+      .update(`dance_v3|${title.toLowerCase()}|${src}|${melodyPreset}|${Math.round(requestedDur)}|${lyricsFingerprint}`)
       .digest('hex');
 
     const cached = danceChoreoMemoryCache.get(cacheKey);
@@ -3847,42 +3882,60 @@ async function startServer() {
           : '';
 
       const promptText = [
-        'You are a world-class Bollywood, Indian Classical & Urban Hip-Hop choreographer directing an adult young man & young woman couple who deeply love each other.',
+        'You are an acclaimed Bollywood & Indian Classical Story Choreographer directing an expressive romantic couple (young man & young woman who deeply love each other).',
         `Song Title: "${title || 'Instrumental Melody'}"`,
         subtitle ? `Artist/Subtitle: "${subtitle}"` : '',
         melodyPreset ? `Melody Preset: "${melodyPreset}"` : '',
         `Total Song Duration: ${effectiveDuration.toFixed(1)} seconds.`,
         extracted
-          ? `Attached is a ${extracted.sampleDurationSec.toFixed(1)}s MP3 audio clip starting at ${extracted.sampleStartSec.toFixed(1)}s of this song. LISTEN carefully to the vocal singing, lyrics, melody contour, taal/beat drops, and emotional tone!`
-          : 'No binary audio clip attached; infer the song rhythm and story from the title and lyrics below.',
+          ? `Attached is a ${extracted.sampleDurationSec.toFixed(1)}s MP3 audio clip starting at ${extracted.sampleStartSec.toFixed(1)}s of this exact song. LISTEN carefully to the vocal singing, lyrics, taal/rhythm, melodic mood, and emotional rises!`
+          : 'No binary audio clip attached; infer the rhythm, lyrics, and story from the title and lyrics below.',
         formattedLyricsBlock
-          ? `\nTIMESTAMPED SONG LYRICS (READ CAREFULLY BEFORE CHOREOGRAPHING):\n${formattedLyricsBlock}\n`
-          : 'If no lyrics text is listed above, listen carefully to the sung vocal lyrics in the attached audio clip to understand the meaning and story.',
+          ? `\nTIMESTAMPED SONG LYRICS (READ EVERY LINE & MATCH STORY CHOREOGRAPHY TO IT):\n${formattedLyricsBlock}\n`
+          : 'If no lyrics text is listed above, listen carefully to the sung vocals and melody in the attached audio clip to understand the exact story and feeling.',
         arcPoints.length > 0
           ? `Full-song RMS energy arc (0.0-1.0 per 10s): ${arcPoints.join(', ')}`
           : '',
         '',
-        'COUPLE STORY & PERFORMANCE DIRECTION:',
-        '- These two characters are deeply in love with one another.',
-        '- FIRST read/listen to the lyrics AND melody to understand the song emotion ("romantic", "sad", "joyful", or "energetic").',
-        '- If the song or a verse is SAD / HEARTBROKEN (বেদনার / বিরহের / কষ্টের গান): they must express emotional acting through dance—looking tenderly at each other, placing hands near the heart, reaching softly toward their partner, expressive slow Kathak-inspired hand mudras and graceful chest/hip sways synced to the sad melody.',
-        '- If the song is ROMANTIC (প্রেমের / রোমান্টিক): use warm loving interaction, partner turns, call-and-response affection, Indian graceful mudras blended with smooth hip-hop body waves.',
-        '- If the song is UPBEAT / DJ / HIP-HOP (উৎসব / র‍্যাপ / ডান্স): use punchy Hip-Hop chest pops, waves, two-steps, Bollywood Bhangra, Garba, and energetic couple grooves.',
+        'INDIAN DANCE INDEX MAP (style: "indian", indices 0..95 = footFamily*8 + armStyle):',
+        '  Foot families (multiply by 8):',
+        '   * 0..7   = Bhangra High Hop & Heel-Tap (joyful, energetic Punjabi celebration)',
+        '   * 8..15  = Kathak Crisp Tatkaar Footwork (rhythmic fast classical beats)',
+        '   * 16..23 = Bollywood Thumka Hip-Isolations (playful, romantic teasing groove)',
+        '   * 24..31 = Garba / Dandiya Criss-Cross Hop (festive swirling folk celebration)',
+        '   * 32..39 = Bharatanatyam Aramandi Diamond Stamp (graceful classical precision)',
+        '   * 40..47 = Romantic Filmi Smooth Sway & Glide (dreamy love verses)',
+        '   * 48..55 = Sad Ghazal / Viraha Slow Drag & Acting (heartbreak, longing, separation)',
+        '   * 56..63 = Lavani / Folk Playful Double-Step Skip (lively playful flirtation)',
+        '   * 64..71 = Kathak Full Chakkar Spin (graceful chorus twirls)',
+        '   * 72..79 = Bollywood Hero / Heroine Confident Strut (bold dramatic chorus entry)',
+        '   * 80..87 = Sufi / Soulful Deep Devotional Sway (emotional bridge / deep love)',
+        '   * 88..95 = Desi Dhol Groove Stomp (heavy beat drops & climax celebration)',
+        '  Arm / Mudra offsets (+0..+7 added to foot base):',
+        '   +0 Namaste Lotus Blossom | +1 Bhangra Twin Shoulders | +2 Kathak Peacock Arch | +3 Thumka Hip-Wave',
+        '   +4 Garba Twin Claps | +5 Heart-Touch & Yearning Acting | +6 Bharatanatyam Temple Mudras | +7 Filmi Open Romantic Arms',
+        '  (Only use "hiphop" 0..95 briefly if the song explicitly has modern rap/EDM/hip-hop drops; keep "indian" as the authentic core of Indian/Bengali/Hindi songs!)',
         '',
-        'AVAILABLE STYLE ENGINE (STRICTLY PRIORITIZE "indian" AND "hiphop"):',
-        '- Choose predominantly from "indian" and "hiphop" styles across sections (use "classic" only sparingly for a brief gentle romantic waltz turn if slow ballad; avoid "freestyle" unless a quick acrobatic break requires it):',
-        '  * "indian" (96 moves 0..95: Bollywood, Bhangra, Kathak chakkar, Thumka, Garba, Folk, Bharatanatyam mudras & expressive romantic/sad acting)',
-        '  * "hiphop" (96 moves 0..95: Chest-Pop, Body Wave, Two-Step, Locking, Stomp, Shuffle, Urban Couple Groove)',
-        '  * "classic" (96 moves 0..95: Slow Romantic Waltz / Ballad Promenade)',
-        '  * "freestyle" (96 moves 0..95: Glide / Dynamic Spin)',
-        '- Couple duet interaction modes: "sync", "mirror", "call_response", "partner_orbit", "boy_lead", "girl_lead"',
-        '- Dynamic 3D Camera modes: "wide_two_shot", "medium_groove", "closeup_duo", "low_hero", "orbit_pan", "drop_zoom", "side_angle"',
+        'COUPLE STORY ACTIONS (choose a DIFFERENT storyAction across sections to tell a real narrative arc!):',
+        '- "heart_confession": Boy confesses deep love (hand on heart + welcoming palm), Girl responds shyly with Indian mudra.',
+        '- "romantic_gaze": Close loving eye-contact & mirrored mudras.',
+        '- "hand_hold_sway": Intimate angled duet sway holding inner hands gently.',
+        '- "underarm_twirl": Boy raises arch overhead while Girl performs a graceful Bollywood/Kathak twirl.',
+        '- "sad_longing": Heartbroken acting — turning slightly in pain then looking back reaching tenderly for one another.',
+        '- "playful_tease": Flirty Bollywood call-and-response (Girl leads cheekily, Boy reacts playfully).',
+        '- "orbit_circle": Partners circle smoothly around stage keeping eye contact (Garba/Bhangra chorus).',
+        '- "celebration_sync": Energetic side-by-side Bollywood/Bhangra festive chorus.',
+        '',
+        'ANTI-REPETITION & CALM CAMERA RULES:',
+        '- NEVER make every song or every section look the same! Vary the Indian footwork family (0..95) AND arm offset (+0..+7) AND storyAction across sections.',
+        '- Match tempoMultiplier (0.5 for slow sad/romantic lines, 1 for normal verse/chorus, 2 ONLY for very fast dhol/taal bursts).',
+        '- Keep camera CALM & STEADY: use "wide_two_shot" for full-body Indian dance/twirls, "medium_groove" for duet interplay, and "closeup_duo" ONLY for deeply emotional sad/romantic acting moments (avoid dizzy "orbit_pan" or "drop_zoom").',
         '',
         'TASK:',
-        '1. Determine accurate BPM (60-185) and beatOffsetSec (0-3.5) synced to the real beat/taal.',
-        '2. Set storyMood ("romantic" | "sad" | "joyful" | "energetic"), primaryStyle ("indian" or "hiphop" preferred), songMoodBn (concise Bengali phrase <= 6 words, no emojis), and lyricsSummary (brief 1-sentence summary of what the song lyrics/melody express).',
-        `3. Plan 6 to 12 chronological sections seamlessly covering 0s to ${effectiveDuration.toFixed(1)}s aligned with lyric phrases and melody shifts.`,
-        '4. For each section, set emotion ("romantic" | "sad" | "joyful" | "energetic"), a short lyricCue (the key phrase or musical moment in that section), style (predominantly "indian" and "hiphop"), tempoMultiplier (0.5 for slow sad/romantic lines, 1 normal, 2 fast beat drops), varied move indices (0..95), duetMode, and cameraMode (use "closeup_duo" / "medium_groove" during emotional sad/romantic acting lines so their affection is clearly seen).',
+        '1. Detect true BPM (60-185) and beatOffsetSec (0-3.5) synced to the song rhythm/taal.',
+        '2. Set storyMood ("romantic" | "sad" | "joyful" | "energetic"), primaryStyle ("indian" for Indian/Bengali/Hindi songs; "hiphop" only for pure urban rap/EDM), songMoodBn (concise Bengali phrase <= 6 words, no emojis), and lyricsSummary.',
+        `3. Plan 7 to 12 chronological sections covering 0s to ${effectiveDuration.toFixed(1)}s aligned directly with intro, verse lines, emotional bridge, chorus, and outro.`,
+        '4. Give every section distinct boyMoveIndex, girlMoveIndex, altBoyMoveIndex, altGirlMoveIndex (different Indian sub-style indices!), emotion, storyAction, lyricCue, duetMode, and calm cameraMode.',
       ]
         .filter(Boolean)
         .join('\n');
@@ -3942,6 +3995,19 @@ async function startServer() {
                             type: Type.STRING,
                             enum: ['romantic', 'sad', 'joyful', 'energetic'],
                           },
+                          storyAction: {
+                            type: Type.STRING,
+                            enum: [
+                              'romantic_gaze',
+                              'hand_hold_sway',
+                              'underarm_twirl',
+                              'sad_longing',
+                              'heart_confession',
+                              'playful_tease',
+                              'celebration_sync',
+                              'orbit_circle',
+                            ],
+                          },
                           lyricCue: { type: Type.STRING },
                           energy: { type: Type.NUMBER },
                           tempoMultiplier: { type: Type.NUMBER },
@@ -3979,6 +4045,7 @@ async function startServer() {
                           'label',
                           'style',
                           'emotion',
+                          'storyAction',
                           'energy',
                           'tempoMultiplier',
                           'boyMoveIndex',

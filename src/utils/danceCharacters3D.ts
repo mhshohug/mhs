@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   DanceCameraMode,
   DancerSkeletonPose,
+  DanceStoryAction,
   DanceStyle,
   DuetMode,
   Vec3,
@@ -27,110 +28,72 @@ const STYLE_ACCENTS: Record<DanceStyle, { keyWarmth: number; rimColor: number; r
 export function createInitialCamera3DState(): DanceCamera3DState {
   return {
     panX: 0,
-    panY: 0.02,
-    zoom: 1,
-    yaw: 0.04,
-    pitch: 0.04,
+    panY: 0.025,
+    zoom: 1.04,
+    yaw: 0.02,
+    pitch: 0.035,
     roll: 0,
     beatPulse: 0,
   };
 }
 
+/**
+ * Calm Tripod Cinema Camera — ZERO distracting swing, tilt, or zoom pumping!
+ */
 export function computeCamera3DTarget(
   mode: DanceCameraMode,
   isPlaying: boolean,
   beatFloat: number,
   liveEnergy: number,
-  tSec: number
+  _tSec: number
 ): DanceCamera3DState {
   if (!isPlaying) {
     return {
-      panX: Math.sin(tSec * 0.32) * 0.015,
-      panY: 0.02,
+      panX: 0,
+      panY: 0.025,
       zoom: 1.04,
-      yaw: 0.04 + Math.sin(tSec * 0.25) * 0.05,
-      pitch: 0.04,
+      yaw: 0.02,
+      pitch: 0.035,
       roll: 0,
       beatPulse: 0,
     };
   }
 
   const beatPhase = beatFloat * Math.PI * 2;
-  const barPhase = beatFloat * Math.PI * 0.5;
   const beatKick = Math.pow(Math.max(0, Math.sin(beatPhase)), 3) * liveEnergy;
 
-  switch (mode) {
-    case 'wide_two_shot':
-      return {
-        panX: Math.sin(barPhase * 0.5) * 0.04,
-        panY: 0.02,
-        zoom: 1.0 + beatKick * 0.04,
-        yaw: 0.04 + Math.sin(barPhase * 0.4) * 0.14,
-        pitch: 0.04,
-        roll: Math.sin(barPhase * 0.3) * 0.012,
-        beatPulse: beatKick,
-      };
-    case 'medium_groove':
-      return {
-        panX: Math.sin(barPhase * 0.7) * 0.05,
-        panY: 0.04,
-        zoom: 1.14 + beatKick * 0.05,
-        yaw: Math.sin(barPhase * 0.6) * 0.20,
-        pitch: 0.04,
-        roll: Math.sin(barPhase * 0.5) * 0.014,
-        beatPulse: beatKick,
-      };
-    case 'closeup_duo':
-      return {
-        panX: Math.sin(barPhase * 0.55) * 0.04,
-        panY: 0.15,
-        zoom: 1.34 + beatKick * 0.05,
-        yaw: Math.sin(barPhase * 0.45) * 0.14,
-        pitch: 0.02,
-        roll: Math.sin(barPhase * 0.4) * 0.012,
-        beatPulse: beatKick,
-      };
-    case 'low_hero':
-      return {
-        panX: Math.sin(barPhase * 0.6) * 0.05,
-        panY: 0.0,
-        zoom: 1.16 + beatKick * 0.06,
-        yaw: Math.sin(barPhase * 0.5) * 0.22,
-        pitch: -0.07,
-        roll: Math.sin(barPhase * 0.6) * 0.016,
-        beatPulse: beatKick,
-      };
-    case 'orbit_pan':
-      return {
-        panX: Math.sin(barPhase * 0.35) * 0.05,
-        panY: 0.03,
-        zoom: 1.12 + Math.cos(barPhase * 0.5) * 0.05 + beatKick * 0.04,
-        yaw: Math.sin(barPhase * 0.42) * 0.38,
-        pitch: 0.06 + Math.cos(barPhase * 0.4) * 0.03,
-        roll: Math.sin(barPhase * 0.42) * 0.012,
-        beatPulse: beatKick,
-      };
-    case 'drop_zoom':
-      return {
-        panX: Math.sin(beatPhase * 0.5) * 0.04,
-        panY: 0.07,
-        zoom: 1.16 + beatKick * 0.10,
-        yaw: Math.sin(barPhase * 0.8) * 0.18,
-        pitch: 0.0 + beatKick * 0.03,
-        roll: Math.sin(beatPhase * 0.5) * 0.016 * liveEnergy,
-        beatPulse: beatKick,
-      };
-    case 'side_angle':
-      return {
-        panX: Math.cos(barPhase * 0.3) * 0.04,
-        panY: 0.03,
-        zoom: 1.13 + beatKick * 0.04,
-        yaw: (Math.sin(barPhase * 0.25) >= 0 ? 1 : -1) * 0.32 + Math.sin(barPhase * 0.5) * 0.08,
-        pitch: 0.05,
-        roll: Math.sin(barPhase * 0.4) * 0.012,
-        beatPulse: beatKick,
-      };
+  if (mode === 'closeup_duo') {
+    return {
+      panX: 0,
+      panY: 0.11,
+      zoom: 1.18,
+      yaw: 0.015,
+      pitch: 0.025,
+      roll: 0,
+      beatPulse: beatKick,
+    };
   }
+  if (mode === 'medium_groove') {
+    return {
+      panX: 0,
+      panY: 0.04,
+      zoom: 1.08,
+      yaw: 0.02,
+      pitch: 0.035,
+      roll: 0,
+      beatPulse: beatKick,
+    };
+  }
+  // Wide stable full-body two-shot for wide_two_shot, low_hero, orbit_pan, drop_zoom, side_angle
+  return {
+    panX: 0,
+    panY: 0.025,
+    zoom: 1.03,
+    yaw: 0.02,
+    pitch: 0.035,
+    roll: 0,
+    beatPulse: beatKick,
+  };
 }
 
 export function stepCamera3DState(
@@ -138,8 +101,8 @@ export function stepCamera3DState(
   target: DanceCamera3DState,
   dt: number
 ): DanceCamera3DState {
-  const k = 1 - Math.exp(-Math.min(0.1, dt) * 4.8);
-  const pulseK = 1 - Math.exp(-Math.min(0.1, dt) * 14);
+  const k = 1 - Math.exp(-Math.min(0.1, dt) * 2.4);
+  const pulseK = 1 - Math.exp(-Math.min(0.1, dt) * 12);
   return {
     panX: cur.panX + (target.panX - cur.panX) * k,
     panY: cur.panY + (target.panY - cur.panY) * k,
@@ -152,73 +115,105 @@ export function stepCamera3DState(
 }
 
 /**
- * Matches uploaded photo composition: Girl left-front, Boy slightly right-back, smoothly animating in duet modes
+ * Story-driven Couple Stage Positioning (close romantic chemistry, playful lead/chase, orbit, or clean sync)
  */
 export function computeDuetPartnerPlacement(
   duetMode: DuetMode,
   isPlaying: boolean,
   beatFloat: number,
-  tSec: number
+  tSec: number,
+  storyAction?: DanceStoryAction
 ): { boyOffset: Vec3; girlOffset: Vec3; boyYawBias: number; girlYawBias: number } {
   if (!isPlaying) {
     return {
-      girlOffset: { x: -0.20, y: 0, z: 0.06 },
-      boyOffset: { x: 0.19, y: 0, z: -0.07 },
-      girlYawBias: 0.10,
-      boyYawBias: -0.10,
+      girlOffset: { x: -0.19, y: 0, z: 0.05 },
+      boyOffset: { x: 0.19, y: 0, z: -0.05 },
+      girlYawBias: 0.14,
+      boyYawBias: -0.14,
     };
   }
 
   const bar = beatFloat * 0.25;
+
+  if (storyAction === 'orbit_circle' || duetMode === 'partner_orbit') {
+    const theta = bar * Math.PI * 0.72;
+    const rx = 0.23;
+    const rz = 0.15;
+    const gx = -Math.cos(theta) * rx;
+    const gz = Math.sin(theta) * rz;
+    return {
+      girlOffset: { x: gx, y: 0, z: gz },
+      boyOffset: { x: -gx, y: 0, z: -gz },
+      girlYawBias: -Math.sin(theta) * 0.18,
+      boyYawBias: Math.sin(theta) * 0.18,
+    };
+  }
+
+  if (storyAction === 'sad_longing' || storyAction === 'hand_hold_sway' || storyAction === 'romantic_gaze') {
+    const sway = Math.sin(bar * Math.PI * 0.5) * 0.025;
+    return {
+      girlOffset: { x: -0.175 + sway, y: 0, z: 0.03 },
+      boyOffset: { x: 0.175 - sway, y: 0, z: -0.02 },
+      girlYawBias: 0.20,
+      boyYawBias: -0.20,
+    };
+  }
+
+  if (storyAction === 'heart_confession') {
+    return {
+      girlOffset: { x: -0.185, y: 0, z: 0.04 },
+      boyOffset: { x: 0.175, y: 0, z: 0.0 },
+      girlYawBias: 0.22,
+      boyYawBias: -0.26,
+    };
+  }
+
+  if (storyAction === 'playful_tease') {
+    const phase = Math.sin(bar * Math.PI);
+    return {
+      girlOffset: { x: -0.18 + phase * 0.03, y: 0, z: 0.09 + Math.max(0, phase) * 0.04 },
+      boyOffset: { x: 0.19 - phase * 0.02, y: 0, z: -0.05 + Math.max(0, -phase) * 0.05 },
+      girlYawBias: 0.14,
+      boyYawBias: -0.22,
+    };
+  }
+
   switch (duetMode) {
-    case 'partner_orbit': {
-      const theta = bar * Math.PI * 0.85;
-      const rx = 0.25;
-      const rz = 0.18;
-      const gx = -Math.cos(theta) * rx;
-      const gz = Math.sin(theta) * rz;
-      return {
-        girlOffset: { x: gx, y: 0, z: gz },
-        boyOffset: { x: -gx, y: 0, z: -gz },
-        girlYawBias: -Math.sin(theta) * 0.20,
-        boyYawBias: Math.sin(theta) * 0.20,
-      };
-    }
     case 'boy_lead':
       return {
-        girlOffset: { x: -0.22, y: 0, z: -0.05 },
-        boyOffset: { x: 0.14 + Math.sin(tSec * 1.1) * 0.03, y: 0, z: 0.10 },
-        girlYawBias: 0.12,
-        boyYawBias: -0.06,
+        girlOffset: { x: -0.21, y: 0, z: -0.04 },
+        boyOffset: { x: 0.15 + Math.sin(tSec * 1.1) * 0.025, y: 0, z: 0.09 },
+        girlYawBias: 0.16,
+        boyYawBias: -0.10,
       };
     case 'girl_lead':
       return {
-        girlOffset: { x: -0.16 + Math.sin(tSec * 1.1) * 0.03, y: 0, z: 0.11 },
-        boyOffset: { x: 0.21, y: 0, z: -0.08 },
-        girlYawBias: 0.08,
-        boyYawBias: -0.14,
+        girlOffset: { x: -0.15 + Math.sin(tSec * 1.1) * 0.025, y: 0, z: 0.10 },
+        boyOffset: { x: 0.20, y: 0, z: -0.06 },
+        girlYawBias: 0.10,
+        boyYawBias: -0.18,
       };
     case 'mirror':
       return {
-        girlOffset: { x: -0.22 - Math.sin(bar * Math.PI) * 0.04, y: 0, z: 0.03 },
-        boyOffset: { x: 0.22 + Math.sin(bar * Math.PI) * 0.04, y: 0, z: -0.03 },
-        girlYawBias: 0.12,
-        boyYawBias: -0.12,
+        girlOffset: { x: -0.20 - Math.sin(bar * Math.PI) * 0.035, y: 0, z: 0.02 },
+        boyOffset: { x: 0.20 + Math.sin(bar * Math.PI) * 0.035, y: 0, z: -0.02 },
+        girlYawBias: 0.16,
+        boyYawBias: -0.16,
       };
     case 'call_response':
       return {
-        girlOffset: { x: -0.22, y: 0, z: 0.04 - Math.sin(bar * Math.PI) * 0.05 },
-        boyOffset: { x: 0.21, y: 0, z: -0.04 + Math.sin(bar * Math.PI) * 0.05 },
-        girlYawBias: 0.10,
-        boyYawBias: -0.10,
+        girlOffset: { x: -0.20, y: 0, z: 0.04 - Math.sin(bar * Math.PI) * 0.045 },
+        boyOffset: { x: 0.20, y: 0, z: -0.04 + Math.sin(bar * Math.PI) * 0.045 },
+        girlYawBias: 0.15,
+        boyYawBias: -0.15,
       };
     case 'sync':
     default:
       return {
-        girlOffset: { x: -0.20, y: 0, z: 0.06 },
-        boyOffset: { x: 0.19, y: 0, z: -0.07 },
-        girlYawBias: 0.08,
-        boyYawBias: -0.08,
+        girlOffset: { x: -0.195, y: 0, z: 0.05 },
+        boyOffset: { x: 0.195, y: 0, z: -0.05 },
+        girlYawBias: 0.12,
+        boyYawBias: -0.12,
       };
   }
 }
