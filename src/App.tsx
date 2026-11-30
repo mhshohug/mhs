@@ -681,6 +681,7 @@ export default function App() {
               sunriseDecimal={weather.sunriseDecimal}
               sunsetDecimal={weather.sunsetDecimal}
               timezone={weather.timezone}
+              suspended={showDanceStage}
             />
           ) : (
             <StormyBoyBackdrop
@@ -702,6 +703,7 @@ export default function App() {
               sunriseDecimal={weather.sunriseDecimal}
               sunsetDecimal={weather.sunsetDecimal}
               timezone={weather.timezone}
+              suspended={showDanceStage}
             />
           )}
 

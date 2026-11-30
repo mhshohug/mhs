@@ -86,6 +86,7 @@ interface StormyBoyBackdropProps {
   sunriseDecimal: number;
   sunsetDecimal: number;
   timezone?: string;
+  suspended?: boolean;
 }
 
 interface RainDrop {
@@ -281,16 +282,38 @@ export function StormyBoyBackdrop({
   sunriseDecimal,
   sunsetDecimal,
   timezone,
+  suspended = false,
 }: StormyBoyBackdropProps) {
   const skyCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rainFgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const birthdayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const weatherCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
+  const resumeStormRef = useRef<(() => void) | null>(null);
+  const resumeBirthdayRef = useRef<(() => void) | null>(null);
+  const resumeWeatherRef = useRef<(() => void) | null>(null);
 
   const [flashGlow, setFlashGlow] = useState(0);
   const [backgroundVideos, setBackgroundVideos] = useState<string[]>(['./videos/video-1.mp4']);
   const [currentVideoIdx, setCurrentVideoIdx] = useState(0);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (vid && !isBirthdayMode && !isWeatherMode) {
+      if (suspended) {
+        vid.pause();
+      } else if (!document.hidden) {
+        vid.play().catch(() => {});
+      }
+    }
+    if (!suspended) {
+      resumeStormRef.current?.();
+      resumeBirthdayRef.current?.();
+      resumeWeatherRef.current?.();
+    }
+  }, [suspended, isBirthdayMode, isWeatherMode]);
 
   const weatherPropsRef = useRef({
     weatherMood,
@@ -505,21 +528,42 @@ export function StormyBoyBackdrop({
     };
     window.addEventListener('resize', handleResize);
 
+    let disposed = false;
     let animId = 0;
     let tick = 0;
+    let lastDrawMs = 0;
+    const isMobileDevice =
+      window.innerWidth < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    let cachedSkyGrad: CanvasGradient | null = null;
+    let cachedGradH = -1;
 
     const initTimer = window.setTimeout(() => {
-      if (!prefersReducedMotion) triggerLightning(false);
+      if (!prefersReducedMotion && !document.hidden && !suspendedRef.current) {
+        triggerLightning(false);
+      }
     }, 500);
 
-    const render = () => {
-      tick += 1;
+    const render = (nowMs = performance.now()) => {
+      if (disposed || document.hidden || suspendedRef.current) {
+        animId = 0;
+        return;
+      }
+      if (isMobileDevice && lastDrawMs > 0 && nowMs - lastDrawMs < 31) {
+        animId = requestAnimationFrame(render);
+        return;
+      }
+      lastDrawMs = nowMs;
+      tick += isMobileDevice ? 2 : 1;
 
-      const skyGrad = skyCtx.createLinearGradient(0, 0, 0, height);
-      skyGrad.addColorStop(0, '#020408');
-      skyGrad.addColorStop(0.55, '#070b15');
-      skyGrad.addColorStop(1, '#03050a');
-      skyCtx.fillStyle = skyGrad;
+      if (!cachedSkyGrad || cachedGradH !== height) {
+        const g = skyCtx.createLinearGradient(0, 0, 0, height);
+        g.addColorStop(0, '#020408');
+        g.addColorStop(0.55, '#070b15');
+        g.addColorStop(1, '#03050a');
+        cachedSkyGrad = g;
+        cachedGradH = height;
+      }
+      skyCtx.fillStyle = cachedSkyGrad;
       skyCtx.fillRect(0, 0, width, height);
 
       for (const m of mistPatches) {
@@ -675,16 +719,37 @@ export function StormyBoyBackdrop({
           nextLightningIn -= 1;
           if (nextLightningIn <= 0) triggerLightning(false);
         }
+      }
 
+      if (!prefersReducedMotion && !disposed && !document.hidden && !suspendedRef.current) {
         animId = requestAnimationFrame(render);
+      } else {
+        animId = 0;
       }
     };
 
-    render();
+    const resumeStorm = () => {
+      if (disposed || prefersReducedMotion || document.hidden || suspendedRef.current || animId !== 0) return;
+      lastDrawMs = 0;
+      animId = requestAnimationFrame(render);
+    };
+    resumeStormRef.current = resumeStorm;
+
+    const handleVisibility = () => {
+      if (!document.hidden) resumeStorm();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (!document.hidden && !suspendedRef.current) {
+      render();
+    }
 
     return () => {
+      disposed = true;
+      resumeStormRef.current = null;
       window.clearTimeout(initTimer);
       cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', handleVisibility);
       unsubUnlock();
       window.removeEventListener('resize', handleResize);
     };
@@ -914,14 +979,27 @@ export function StormyBoyBackdrop({
       }
     });
 
+    let disposed = false;
     let animId = 0;
     let tick = 0;
+    let lastDrawMs = 0;
+    const isMobileDevice =
+      window.innerWidth < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     if (!prefersReducedMotion) {
       spawnRocket(width * 0.35, height * 0.22);
       spawnRocket(width * 0.68, height * 0.28);
     }
 
-    const loop = () => {
+    const loop = (nowMs = performance.now()) => {
+      if (disposed || document.hidden || suspendedRef.current) {
+        animId = 0;
+        return;
+      }
+      if (isMobileDevice && lastDrawMs > 0 && nowMs - lastDrawMs < 31) {
+        animId = requestAnimationFrame(loop);
+        return;
+      }
+      lastDrawMs = nowMs;
       tick += 1;
 
       const bg = ctx.createLinearGradient(0, 0, 0, height);
@@ -1086,14 +1164,35 @@ export function StormyBoyBackdrop({
         }
 
         ctx.restore();
-        animId = requestAnimationFrame(loop);
+        if (!disposed && !document.hidden && !suspendedRef.current) {
+          animId = requestAnimationFrame(loop);
+        } else {
+          animId = 0;
+        }
       }
     };
 
-    loop();
+    const resumeBirthday = () => {
+      if (disposed || prefersReducedMotion || document.hidden || suspendedRef.current || animId !== 0) return;
+      lastDrawMs = 0;
+      animId = requestAnimationFrame(loop);
+    };
+    resumeBirthdayRef.current = resumeBirthday;
+
+    const handleVisibility = () => {
+      if (!document.hidden) resumeBirthday();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (!document.hidden && !suspendedRef.current) {
+      loop();
+    }
 
     return () => {
+      disposed = true;
+      resumeBirthdayRef.current = null;
       cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', handleVisibility);
       unsubUnlock();
       window.removeEventListener('click', handleInteractiveLaunch);
       window.removeEventListener('resize', handleResize);
@@ -1119,8 +1218,12 @@ export function StormyBoyBackdrop({
             : 1.00;
     let screenW = window.innerWidth;
     let screenH = window.innerHeight;
+    let isMobileDevice =
+      screenW < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     let sceneZoom = computeWeatherZoom(screenW);
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = isMobileDevice
+      ? Math.min(window.devicePixelRatio || 1, 1.25)
+      : Math.min(window.devicePixelRatio || 1, 1.85);
     let width = Math.ceil(screenW / sceneZoom);
     let height = Math.ceil(screenH / sceneZoom);
     canvas.width = Math.round(screenW * dpr);
@@ -1131,8 +1234,12 @@ export function StormyBoyBackdrop({
     const handleResize = () => {
       screenW = window.innerWidth;
       screenH = window.innerHeight;
+      isMobileDevice =
+        screenW < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
       sceneZoom = computeWeatherZoom(screenW);
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = isMobileDevice
+        ? Math.min(window.devicePixelRatio || 1, 1.25)
+        : Math.min(window.devicePixelRatio || 1, 1.85);
       width = Math.ceil(screenW / sceneZoom);
       height = Math.ceil(screenH / sceneZoom);
       canvas.width = Math.round(screenW * dpr);
@@ -1721,8 +1828,10 @@ export function StormyBoyBackdrop({
     let shootingStar: { x: number; y: number; vx: number; vy: number; alpha: number } | null = null;
     let nextMeteorTick = 160;
 
+    let disposed = false;
     let animId = 0;
     let tick = 0;
+    let lastDrawMs = 0;
 
     const sampleBankAlpha = (
       grid: Float32Array,
@@ -2499,7 +2608,12 @@ export function StormyBoyBackdrop({
           sUx
         );
 
-        // 24 V-pleated dual-sided botanical lanceolate leaflets sweeping gracefully along each frond
+        // Batch all dark vs sunlit leaflets into 2 fill calls per frond instead of 44 separate fills
+        const darkPath = new Path2D();
+        const litPath = new Path2D();
+        let hasDark = false;
+        let hasLit = false;
+
         const leafletCount = 24;
         for (let l = 3; l <= leafletCount; l++) {
           const lt = l / leafletCount;
@@ -2535,22 +2649,40 @@ export function StormyBoyBackdrop({
             const ny = Math.cos(sweepAngle) * bladeHalfW;
 
             const isLitPinna = !isBack && ((side < 0 && frondLit > 0.24) || (frondLit > 0.55 && lt > 0.22));
-            ctx.fillStyle = isLitPinna ? rimColor : frondColor;
-            ctx.beginPath();
-            ctx.moveTo(px, py);
-            ctx.quadraticCurveTo(bendMidX + nx, bendMidY + ny, lTipX, lTipY);
-            ctx.quadraticCurveTo(bendMidX - nx * 0.65, bendMidY - ny * 0.65, px, py);
-            ctx.closePath();
-            ctx.fill();
+            const targetPath = isLitPinna ? litPath : darkPath;
+            if (isLitPinna) hasLit = true;
+            else hasDark = true;
+            targetPath.moveTo(px, py);
+            targetPath.quadraticCurveTo(bendMidX + nx, bendMidY + ny, lTipX, lTipY);
+            targetPath.quadraticCurveTo(bendMidX - nx * 0.65, bendMidY - ny * 0.65, px, py);
           }
+        }
+        if (hasDark) {
+          ctx.fillStyle = frondColor;
+          ctx.fill(darkPath);
+        }
+        if (hasLit) {
+          ctx.fillStyle = rimColor;
+          ctx.fill(litPath);
         }
       }
       ctx.restore();
       return tip;
     };
 
-    const renderWeather = () => {
-      tick += 1;
+    const renderWeather = (nowMs = performance.now()) => {
+      if (disposed || document.hidden || suspendedRef.current) {
+        animId = 0;
+        return;
+      }
+      if (isMobileDevice && lastDrawMs > 0 && nowMs - lastDrawMs < 31) {
+        animId = requestAnimationFrame(renderWeather);
+        return;
+      }
+      const stepScale = isMobileDevice ? 2 : 1;
+      lastDrawMs = nowMs;
+
+      tick += stepScale;
       const tSec = tick / 60;
       const tgt = weatherPropsRef.current;
 
@@ -2606,9 +2738,9 @@ export function StormyBoyBackdrop({
         rainIntensity: tgt.rainIntensity,
       });
 
-      const lerpRate = 0.016;
+      const lerpRate = 0.016 * stepScale;
       sim.windKmh += (tgtWind - sim.windKmh) * lerpRate;
-      sim.windDirSign += (tgtDirSign - sim.windDirSign) * 0.02;
+      sim.windDirSign += (tgtDirSign - sim.windDirSign) * (0.02 * stepScale);
       sim.cloudCover += (tgtCloud - sim.cloudCover) * lerpRate;
       sim.rainWeight += (tgtRain - sim.rainWeight) * lerpRate;
       sim.stormWeight += (tgtStorm - sim.stormWeight) * lerpRate;
@@ -2659,7 +2791,7 @@ export function StormyBoyBackdrop({
 
       const driftMag =
         0.22 + sim.windKmh * 0.028 + sim.rainWeight * 0.25 + sim.stormWeight * 0.65;
-      const driftPx = windSign * Math.min(1.65, driftMag);
+      const driftPx = windSign * Math.min(1.65, driftMag) * stepScale;
 
       // Natural undulating forest terrain soil contour (বনের উর্বর শ্যামল মাটি ও বনতল)
       const getSoilY = (x: number) => {
@@ -3202,12 +3334,12 @@ export function StormyBoyBackdrop({
         for (let i = 0; i < activeBirdCount; i++) {
           const b = flyingBirds[i];
           if (!prefersReducedMotion) {
-            const speedMult = isHotDay ? 0.78 : 1.0;
-            b.x += b.vxBase * speedMult + windSign * windFactor * 0.42;
-            b.y += Math.sin(tick * 0.018 + b.glideTick) * 0.18;
-            b.glideTick += 1;
+            const speedMult = (isHotDay ? 0.78 : 1.0) * stepScale;
+            b.x += b.vxBase * speedMult + windSign * windFactor * 0.42 * stepScale;
+            b.y += Math.sin(tick * 0.018 + b.glideTick) * 0.18 * stepScale;
+            b.glideTick += stepScale;
             const gliding = (isHotDay || i % 3 === 1) && b.glideTick % 180 > 85;
-            if (!gliding) b.wingPhase += b.wingSpeed;
+            if (!gliding) b.wingPhase += b.wingSpeed * stepScale;
             if (b.x > width + 40) b.x = -40;
             if (b.x < -40) b.x = width + 40;
           }
@@ -4594,8 +4726,8 @@ export function StormyBoyBackdrop({
       if (nightVis > 0.4 && sim.rainWeight < 0.3 && windFactor < 0.55) {
         for (const f of fireflies) {
           if (!prefersReducedMotion) {
-            f.x += f.vx;
-            f.y += f.vy + Math.sin(tick * 0.04 + f.phase) * 0.14;
+            f.x += f.vx * stepScale;
+            f.y += (f.vy + Math.sin(tick * 0.04 + f.phase) * 0.14) * stepScale;
             if (f.x < 0) f.x = width;
             if (f.x > width) f.x = 0;
             if (f.y < height * 0.65) f.y = height * 0.65;
@@ -4615,7 +4747,7 @@ export function StormyBoyBackdrop({
         const fogRgbStr = sim.dayWeight > 0.4 ? '226, 234, 242' : '148, 163, 184';
         for (const m of horizonMists) {
           if (!prefersReducedMotion) {
-            m.x += windSign * m.vxBase * Math.max(0.5, windFactor + 0.4);
+            m.x += windSign * m.vxBase * Math.max(0.5, windFactor + 0.4) * stepScale;
             if (windSign > 0 && m.x - m.rx > width + 60) m.x = -m.rx - 40;
             else if (windSign < 0 && m.x + m.rx < -60) m.x = width + m.rx + 40;
           }
@@ -4636,8 +4768,8 @@ export function StormyBoyBackdrop({
         ctx.strokeStyle = `rgba(226, 232, 240, ${(0.18 * gustVis).toFixed(3)})`;
         ctx.lineWidth = 1.1;
         for (const gs of gustStreaks) {
-          gs.x += windSign * gs.speed * (0.9 + windFactor * 0.6);
-          gs.y += Math.sin(tick * 0.05 + gs.x * 0.01) * 0.4;
+          gs.x += windSign * gs.speed * (0.9 + windFactor * 0.6) * stepScale;
+          gs.y += Math.sin(tick * 0.05 + gs.x * 0.01) * 0.4 * stepScale;
           if (windSign > 0 && gs.x > width + 140) gs.x = -gs.len - 40;
           if (windSign < 0 && gs.x < -gs.len - 40) gs.x = width + 140;
 
@@ -4650,9 +4782,9 @@ export function StormyBoyBackdrop({
         const leafCount = Math.floor(blownLeaves.length * gustVis);
         for (let i = 0; i < leafCount; i++) {
           const lf = blownLeaves[i];
-          lf.x += windSign * lf.vx * (0.85 + windFactor * 0.85);
-          lf.y += lf.vy + Math.sin(tick * 0.08 + i) * 0.85;
-          lf.rot += lf.vRot * (0.8 + windFactor * 0.7);
+          lf.x += windSign * lf.vx * (0.85 + windFactor * 0.85) * stepScale;
+          lf.y += (lf.vy + Math.sin(tick * 0.08 + i) * 0.85) * stepScale;
+          lf.rot += lf.vRot * (0.8 + windFactor * 0.7) * stepScale;
           if (windSign > 0 && lf.x > width + 30) {
             lf.x = -20;
             lf.y = height * (0.55 + Math.random() * 0.38);
@@ -4699,8 +4831,8 @@ export function StormyBoyBackdrop({
           ctx.stroke();
 
           if (!prefersReducedMotion) {
-            d.y += d.speed * speedMult;
-            d.x += slant * 0.52;
+            d.y += d.speed * speedMult * stepScale;
+            d.x += slant * 0.52 * stepScale;
             const groundCutY = getSoilY(d.x) + ((i * 23) % 100) * 0.01 * Math.max(10, height - getSoilY(d.x));
             if (d.y > groundCutY) {
               d.y = -25;
@@ -4753,7 +4885,7 @@ export function StormyBoyBackdrop({
           }
 
           if (!prefersReducedMotion) {
-            sp.r += sp.speed * (0.78 + sim.rainWeight * 0.52);
+            sp.r += sp.speed * (0.78 + sim.rainWeight * 0.52) * stepScale;
             if (sp.r >= sp.maxR) {
               sp.r = 0.35;
               sp.x = Math.random() * width;
@@ -4765,15 +4897,34 @@ export function StormyBoyBackdrop({
 
       ctx.restore();
 
-      if (!prefersReducedMotion) {
+      if (!prefersReducedMotion && !disposed && !document.hidden && !suspendedRef.current) {
         animId = requestAnimationFrame(renderWeather);
+      } else {
+        animId = 0;
       }
     };
 
-    renderWeather();
+    const resumeWeather = () => {
+      if (disposed || prefersReducedMotion || document.hidden || suspendedRef.current || animId !== 0) return;
+      lastDrawMs = 0;
+      animId = requestAnimationFrame(renderWeather);
+    };
+    resumeWeatherRef.current = resumeWeather;
+
+    const handleVisibility = () => {
+      if (!document.hidden) resumeWeather();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (!document.hidden && !suspendedRef.current) {
+      renderWeather();
+    }
 
     return () => {
+      disposed = true;
+      resumeWeatherRef.current = null;
       cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', handleResize);
     };
   }, [isBirthdayMode, isWeatherMode]);

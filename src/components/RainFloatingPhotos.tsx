@@ -170,14 +170,37 @@ export function RainFloatingPhotos({
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReducedMotion) return;
 
+    let disposed = false;
     let animId = 0;
     let tick = 0;
+    let lastDrawMs = 0;
+    const isMobileDevice =
+      window.innerWidth < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
 
-    const frame = () => {
-      tick += 1;
+    let cachedW = containerRef.current ? containerRef.current.clientWidth : window.innerWidth;
+    let cachedH = containerRef.current ? containerRef.current.clientHeight : window.innerHeight;
+    const updateDims = () => {
       const container = containerRef.current;
-      const w = container ? container.clientWidth : window.innerWidth;
-      const h = container ? container.clientHeight : window.innerHeight;
+      cachedW = container ? container.clientWidth : window.innerWidth;
+      cachedH = container ? container.clientHeight : window.innerHeight;
+    };
+    window.addEventListener('resize', updateDims);
+
+    const frame = (nowMs: number) => {
+      if (disposed || document.hidden) {
+        animId = 0;
+        return;
+      }
+      if (isMobileDevice && lastDrawMs > 0 && nowMs - lastDrawMs < 31) {
+        animId = requestAnimationFrame(frame);
+        return;
+      }
+      const stepScale = lastDrawMs > 0 ? Math.min(2.5, Math.max(0.5, (nowMs - lastDrawMs) / 16.6667)) : 1;
+      lastDrawMs = nowMs;
+      tick += stepScale;
+
+      const w = cachedW;
+      const h = cachedH;
       const px = pointerRef.current.x;
       const py = pointerRef.current.y;
       const hasPointer = pointerRef.current.active;
@@ -186,13 +209,13 @@ export function RainFloatingPhotos({
       for (let i = 0; i < list.length; i++) {
         const n = list[i];
 
-        n.yPct -= n.riseSpeed;
-        n.xPct += n.windDriftX;
-        n.baseRotate += n.rotSpeed;
+        n.yPct -= n.riseSpeed * stepScale;
+        n.xPct += n.windDriftX * stepScale;
+        n.baseRotate += n.rotSpeed * stepScale;
 
         if (n.yPct < -12) {
           n.yPct = 108;
-          n.xPct = 4 + ((n.slotIndex * 11 + tick) % 86);
+          n.xPct = 4 + ((n.slotIndex * 11 + Math.floor(tick)) % 86);
           n.photoIndex = (n.photoIndex + STREAM_COUNT) % photos.length;
         }
         if (n.xPct > 98) {
@@ -228,8 +251,23 @@ export function RainFloatingPhotos({
       animId = requestAnimationFrame(frame);
     };
 
-    animId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(animId);
+    const handleVisibility = () => {
+      if (!document.hidden && !disposed && animId === 0) {
+        lastDrawMs = 0;
+        animId = requestAnimationFrame(frame);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (!document.hidden) {
+      animId = requestAnimationFrame(frame);
+    }
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('resize', updateDims);
+    };
   }, [photos, showFloatingPhotos]);
 
   useEffect(() => {

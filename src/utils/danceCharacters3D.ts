@@ -2926,16 +2926,22 @@ export function createDanceStage3D(container: HTMLElement): DanceStage3DControll
     }
   })();
 
+  const isMobileDevice =
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 768 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches));
+
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl,
-    powerPreference: 'high-performance',
+    powerPreference: 'default',
     alpha: false,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  const maxDpr = isSoftwareGl ? 1 : isMobileDevice ? 1.35 : 1.85;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = isMobileDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';
@@ -2954,8 +2960,9 @@ export function createDanceStage3D(container: HTMLElement): DanceStage3DControll
   const keyLight = new THREE.DirectionalLight(0xffe5bd, 1.35);
   keyLight.position.set(2.4, 2.3, 1.8);
   keyLight.castShadow = !isSoftwareGl;
-  keyLight.shadow.mapSize.width = isSoftwareGl ? 1024 : 2048;
-  keyLight.shadow.mapSize.height = isSoftwareGl ? 1024 : 2048;
+  const shadowDim = isSoftwareGl || isMobileDevice ? 1024 : 2048;
+  keyLight.shadow.mapSize.width = shadowDim;
+  keyLight.shadow.mapSize.height = shadowDim;
   keyLight.shadow.camera.near = 0.5;
   keyLight.shadow.camera.far = 10;
   keyLight.shadow.camera.left = -1.6;
@@ -3028,6 +3035,9 @@ export function createDanceStage3D(container: HTMLElement): DanceStage3DControll
     renderer.compile(scene, camera);
   }
 
+  let lastStyleAccent: DanceStyle | null = null;
+  let moteFrameSkip = 0;
+
   return {
     isSoftwareWebGL: () => isSoftwareGl,
     getGLContext: () => {
@@ -3066,24 +3076,29 @@ export function createDanceStage3D(container: HTMLElement): DanceStage3DControll
       girlShadow.position.z = girlOffset.z + girlPose.pelvis.z * 0.5;
 
       const sAccent = STYLE_ACCENTS[style];
-      keyLight.color.setHex(sAccent.keyWarmth);
-      rimLight.color.setHex(sAccent.rimColor);
+      if (lastStyleAccent !== style) {
+        lastStyleAccent = style;
+        keyLight.color.setHex(sAccent.keyWarmth);
+        rimLight.color.setHex(sAccent.rimColor);
+      }
       rimLight.intensity = isPlaying
         ? (0.62 + liveEnergy * 0.30 + camState.beatPulse * 0.25) * sAccent.rimBoost
         : 0.55;
 
-      for (let i = 0; i < moteCount; i++) {
-        const seed = i * 2.13;
-        const x = Math.sin(seed * 1.7 + tSec * 0.22) * 1.15;
-        const y = 0.14 + ((seed * 0.41 + tSec * 0.07) % 1.40);
-        const z = -0.3 + Math.cos(seed * 2.3 + tSec * 0.18) * 0.85;
-        moteDummy.position.set(x, y, z);
-        const sc = 0.65 + Math.sin(tSec * 2.2 + seed) * 0.35;
-        moteDummy.scale.setScalar(sc);
-        moteDummy.updateMatrix();
-        motes.setMatrixAt(i, moteDummy.matrix);
+      if (!isMobileDevice || (moteFrameSkip++ & 1) === 0) {
+        for (let i = 0; i < moteCount; i++) {
+          const seed = i * 2.13;
+          const x = Math.sin(seed * 1.7 + tSec * 0.22) * 1.15;
+          const y = 0.14 + ((seed * 0.41 + tSec * 0.07) % 1.40);
+          const z = -0.3 + Math.cos(seed * 2.3 + tSec * 0.18) * 0.85;
+          moteDummy.position.set(x, y, z);
+          const sc = 0.65 + Math.sin(tSec * 2.2 + seed) * 0.35;
+          moteDummy.scale.setScalar(sc);
+          moteDummy.updateMatrix();
+          motes.setMatrixAt(i, moteDummy.matrix);
+        }
+        motes.instanceMatrix.needsUpdate = true;
       }
-      motes.instanceMatrix.needsUpdate = true;
 
       const aspect = camera.aspect || 1;
       const distBase = aspect < 0.85 ? 4.45 : aspect < 1.2 ? 3.65 : 3.20;

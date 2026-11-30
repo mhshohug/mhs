@@ -407,10 +407,15 @@ export function SinglePageStoryStream({
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReducedMotion) return;
 
+    let disposed = false;
     let animId = 0;
     let lastTime = performance.now();
 
     const step = (now: number) => {
+      if (disposed || document.hidden) {
+        animId = 0;
+        return;
+      }
       const dt = Math.min(64, now - lastTime);
       lastTime = now;
 
@@ -427,9 +432,21 @@ export function SinglePageStoryStream({
       animId = requestAnimationFrame(step);
     };
 
-    animId = requestAnimationFrame(step);
+    const handleVisibility = () => {
+      if (!document.hidden && !disposed && animId === 0) {
+        lastTime = performance.now();
+        animId = requestAnimationFrame(step);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (!document.hidden) {
+      animId = requestAnimationFrame(step);
+    }
     return () => {
+      disposed = true;
       cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (manualTimeoutRef.current !== null) {
         window.clearTimeout(manualTimeoutRef.current);
       }

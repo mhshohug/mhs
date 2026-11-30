@@ -672,6 +672,7 @@ export function AudioPlayer({
   useEffect(() => {
     if (!isPlaying || suspendedByVoiceChat || !currentTrack) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (hasRealFiles && audioElRef.current && !audioElRef.current.paused) {
         if (Date.now() >= seekingUntilRef.current && !audioElRef.current.seeking) {
           const cur = audioElRef.current.currentTime;
@@ -689,7 +690,7 @@ export function AudioPlayer({
           return next;
         });
       }
-    }, hasRealFiles ? 250 : 1000);
+    }, hasRealFiles ? 400 : 1000);
     return () => window.clearInterval(timer);
   }, [isPlaying, suspendedByVoiceChat, hasRealFiles, audioUnlocked, currentTrack, handleNext]);
 

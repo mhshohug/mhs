@@ -88,6 +88,7 @@ interface NatureScenesBackdropProps {
   sunriseDecimal: number;
   sunsetDecimal: number;
   timezone?: string;
+  suspended?: boolean;
 }
 
 interface PedestrianAgent {
@@ -204,6 +205,13 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
+  const resumeLoopRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!props.suspended) {
+      resumeLoopRef.current?.();
+    }
+  }, [props.suspended]);
 
   useEffect(() => {
     const celestial = computeCelestialPosition({
@@ -266,18 +274,26 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
             : 1.00;
     let screenW = window.innerWidth;
     let screenH = window.innerHeight;
+    let isMobileDevice =
+      screenW < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     let sceneZoom = computeSceneZoom(screenW);
     let width = Math.ceil(screenW / sceneZoom);
     let height = Math.ceil(screenH / sceneZoom);
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = isMobileDevice
+      ? Math.min(window.devicePixelRatio || 1, 1.25)
+      : Math.min(window.devicePixelRatio || 1, 1.85);
 
     const resize = () => {
       screenW = window.innerWidth;
       screenH = window.innerHeight;
+      isMobileDevice =
+        screenW < 768 || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
       sceneZoom = computeSceneZoom(screenW);
       width = Math.ceil(screenW / sceneZoom);
       height = Math.ceil(screenH / sceneZoom);
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = isMobileDevice
+        ? Math.min(window.devicePixelRatio || 1, 1.25)
+        : Math.min(window.devicePixelRatio || 1, 1.85);
       canvas.width = Math.round(screenW * dpr);
       canvas.height = Math.round(screenH * dpr);
       canvas.style.width = `${screenW}px`;
@@ -6962,14 +6978,41 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       return horY;
     };
 
+    let lastDrawMs = 0;
+    let cachedPheno: { ts: number; month: number | null; data: BengaliCalendarState } | null = null;
+
+    const getCachedPheno = (previewMonth: number | null): BengaliCalendarState => {
+      const nowEpoch = Date.now();
+      if (
+        cachedPheno &&
+        cachedPheno.month === previewMonth &&
+        nowEpoch - cachedPheno.ts < 30_000
+      ) {
+        return cachedPheno.data;
+      }
+      const data = computeBengaliPhenology(new Date(nowEpoch), previewMonth);
+      cachedPheno = { ts: nowEpoch, month: previewMonth, data };
+      return data;
+    };
+
     // =========================================================================
-    //  60FPS MAIN LOOP
+    //  MAIN LOOP (60FPS desktop, 30FPS mobile, auto-paused when hidden/covered)
     // =========================================================================
     const loop = (nowMs: number) => {
-      if (disposed) return;
-      const dt = Math.min(0.055, Math.max(0.001, (nowMs - lastMs) / 1000));
+      if (disposed || document.hidden || propsRef.current.suspended) {
+        rafId = 0;
+        return;
+      }
+      const minFrameMs = isMobileDevice ? 31 : 0;
+      if (minFrameMs > 0 && lastDrawMs > 0 && nowMs - lastDrawMs < minFrameMs) {
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
+      lastDrawMs = nowMs;
+
+      const dt = Math.min(0.065, Math.max(0.001, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
-      tickCount += 1;
+      tickCount += isMobileDevice ? 2 : 1;
       tSec += dt;
 
       const tgt = propsRef.current;
@@ -7038,7 +7081,7 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
         sunsetDecimal: tgt.sunsetDecimal,
         timezone: tgt.timezone,
       });
-      const pheno = computeBengaliPhenology(new Date(), tgt.previewBengaliMonth);
+      const pheno = getCachedPheno(tgt.previewBengaliMonth);
 
       ctx.save();
       ctx.setTransform(dpr * sceneZoom, 0, 0, dpr * sceneZoom, 0, 0);
@@ -7146,14 +7189,37 @@ export function NatureScenesBackdrop(props: NatureScenesBackdropProps) {
       }
 
       ctx.restore();
-      rafId = requestAnimationFrame(loop);
+      if (!disposed && !document.hidden && !propsRef.current.suspended) {
+        rafId = requestAnimationFrame(loop);
+      } else {
+        rafId = 0;
+      }
     };
 
-    rafId = requestAnimationFrame(loop);
+    const resumeLoop = () => {
+      if (disposed || document.hidden || propsRef.current.suspended || rafId !== 0) return;
+      lastMs = performance.now();
+      lastDrawMs = 0;
+      rafId = requestAnimationFrame(loop);
+    };
+    resumeLoopRef.current = resumeLoop;
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        resumeLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (!document.hidden && !propsRef.current.suspended) {
+      rafId = requestAnimationFrame(loop);
+    }
 
     return () => {
       disposed = true;
+      resumeLoopRef.current = null;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', resize);
     };
   }, []);

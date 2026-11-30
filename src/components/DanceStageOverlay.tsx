@@ -232,6 +232,10 @@ export function DanceStageOverlay({
     let rafId = 0;
     let softTimerId = 0;
     let lastPerfMs = performance.now();
+    let lastRenderMs = 0;
+    const isMobileDevice =
+      window.innerWidth < 768 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
 
     const camStateRef: { current: DanceCamera3DState } = {
       current: createInitialCamera3DState(),
@@ -296,21 +300,40 @@ export function DanceStageOverlay({
       softTimerId = window.setTimeout(poll, 24);
     };
 
+    const scheduleNext = () => {
+      if (disposed || document.hidden) return;
+      if (isSoftGl) {
+        afterSoftDraw(() => tick(performance.now()));
+      } else {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
     const tick = (nowMs: number) => {
-      if (disposed) return;
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastPerfMs) / 1000));
-      lastPerfMs = nowMs;
-      const tSec = nowMs / 1000;
+      if (disposed || document.hidden) {
+        rafId = 0;
+        return;
+      }
 
       const pb = playbackRef.current;
       const activePlan = planRef.current;
+      const isActivelyDancing = pb.isPlaying && Boolean(activePlan);
+      const minFrameMs = !isActivelyDancing ? 48 : isMobileDevice && !isSoftGl ? 23 : 0;
+
+      if (minFrameMs > 0 && lastRenderMs > 0 && nowMs - lastRenderMs < minFrameMs) {
+        scheduleNext();
+        return;
+      }
+      lastRenderMs = nowMs;
+
+      const dt = Math.min(0.06, Math.max(0.001, (nowMs - lastPerfMs) / 1000));
+      lastPerfMs = nowMs;
+      const tSec = nowMs / 1000;
+
       const clk = clockRef.current;
       const songTimeSec = pb.isPlaying
         ? Math.max(0, clk.baseAudioSec + (nowMs - clk.basePerfMs) / 1000)
         : pb.currentTimeSec;
-
-      // Boy & Girl only dance when music is actively playing AND AI choreography plan is ready
-      const isActivelyDancing = pb.isPlaying && Boolean(activePlan);
 
       let activeStyle = activePlan?.primaryStyle ?? 'indian';
       let activeEmotion: DanceEmotion = activePlan?.storyMood ?? 'romantic';
@@ -476,23 +499,31 @@ export function DanceStageOverlay({
         dt,
       });
 
+      scheduleNext();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && !disposed && rafId === 0) {
+        lastPerfMs = performance.now();
+        lastRenderMs = 0;
+        scheduleNext();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    if (!document.hidden) {
       if (isSoftGl) {
-        afterSoftDraw(() => tick(performance.now()));
+        tick(performance.now());
       } else {
         rafId = window.requestAnimationFrame(tick);
       }
-    };
-
-    if (isSoftGl) {
-      tick(performance.now());
-    } else {
-      rafId = window.requestAnimationFrame(tick);
     }
 
     return () => {
       disposed = true;
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(softTimerId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       resizeObserver?.disconnect();
       stage3d.dispose();

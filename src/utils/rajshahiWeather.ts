@@ -56,20 +56,37 @@ export const DEFAULT_RAJSHAHI_COORDS = {
   labelBn: 'রাজশাহী, বাংলাদেশ',
 };
 
+const dhakaHourFmtCache = new Map<string, Intl.DateTimeFormat>();
+const dhakaHourValCache = new Map<string, { ts: number; val: number }>();
+
 export function getDhakaHourDecimal(timeZone = 'Asia/Dhaka'): number {
+  const nowMs = Date.now();
+  const cached = dhakaHourValCache.get(timeZone);
+  if (cached && nowMs - cached.ts < 10_000) {
+    return cached.val;
+  }
   try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hour: 'numeric',
-      minute: 'numeric',
-      hour12: false,
-    }).formatToParts(new Date());
+    let fmt = dhakaHourFmtCache.get(timeZone);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hour: 'numeric',
+        minute: 'numeric',
+        hour12: false,
+      });
+      dhakaHourFmtCache.set(timeZone, fmt);
+    }
+    const parts = fmt.formatToParts(nowMs);
     const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
     const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
-    return (h % 24) + m / 60;
+    const val = (h % 24) + m / 60;
+    dhakaHourValCache.set(timeZone, { ts: nowMs, val });
+    return val;
   } catch {
-    const d = new Date();
-    return d.getHours() + d.getMinutes() / 60;
+    const d = new Date(nowMs);
+    const val = d.getHours() + d.getMinutes() / 60;
+    dhakaHourValCache.set(timeZone, { ts: nowMs, val });
+    return val;
   }
 }
 
