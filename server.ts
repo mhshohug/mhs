@@ -81,10 +81,11 @@ interface EnrichRequestBody {
 const GEMINI_STORY_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
   'gemini-3-flash-preview',
   'gemini-3.1-flash-lite-preview',
+  'gemini-3.1-pro-preview',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
 ] as const;
 
 function getThinkingConfigForModel(
@@ -445,10 +446,10 @@ function syncKeyPoolState(): GeminiKeyEntry[] {
   return entries;
 }
 
-function createAiClientForKey(apiKey: string, apiVersion?: string): GoogleGenAI {
+function createAiClientForKey(apiKey: string, apiVersion = 'v1beta'): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
-    ...(apiVersion ? { apiVersion } : {}),
+    apiVersion,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -571,10 +572,15 @@ function getSoonestCooldownSummary(
       if (!rec) {
         availableCount++;
       } else {
-        if (rec.until < soonestUntil) {
+        if (rec.kind !== 'not_found' && rec.until < soonestUntil) {
           soonestUntil = rec.until;
         }
-        if (rec.kind !== 'daily' && rec.kind !== 'auth' && rec.kind !== 'model_zero') {
+        if (
+          rec.kind !== 'daily' &&
+          rec.kind !== 'auth' &&
+          rec.kind !== 'model_zero' &&
+          rec.kind !== 'not_found'
+        ) {
           anyNonDailyRecoverable = true;
         }
       }
@@ -764,7 +770,13 @@ function markKeyModelCooldown(
   }
 
   if (isModelNotFoundError(msg, status)) {
-    const cooldownMs = 5 * 60 * 1000;
+    // If a key is a newer account where 2.5 is closed to new users, disable only for that key (6h) so older keys can still use it
+    if (lower.includes('no longer available')) {
+      const cooldownMs = 6 * 60 * 60 * 1000;
+      keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
+      return cooldownMs;
+    }
+    const cooldownMs = 15 * 60 * 1000;
     keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
     modelGlobalCooldownUntil.set(model, { until: now + cooldownMs, kind: 'not_found' });
     return cooldownMs;
@@ -3664,10 +3676,11 @@ async function startServer() {
   const GEMINI_VOICE_CHAT_MODELS = [
     'gemini-3.1-flash-lite',
     'gemini-4-hydrogen',
-    'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
     'gemini-3.1-flash-lite-preview',
     'gemini-3-flash-preview',
+    'gemini-3.1-pro-preview',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
   ] as const;
   const ttsAutoSkipUntil = new Map<'elevenlabs' | 'noiz' | 'gemini-tts', number>();
 
