@@ -83,7 +83,6 @@ const GEMINI_STORY_MODELS = [
   'gemini-3.1-flash-lite',
   'gemini-3-flash-preview',
   'gemini-3.1-flash-lite-preview',
-  'gemini-3.1-pro-preview',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
 ] as const;
@@ -770,9 +769,9 @@ function markKeyModelCooldown(
   }
 
   if (isModelNotFoundError(msg, status)) {
-    // If a key is a newer account where 2.5 is closed to new users, disable only for that key (6h) so older keys can still use it
+    // If a key is a newer account where 2.5 is closed to new users, disable only for that key (24h) so older keys can still use it
     if (lower.includes('no longer available')) {
-      const cooldownMs = 6 * 60 * 60 * 1000;
+      const cooldownMs = 24 * 60 * 60 * 1000;
       keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
       return cooldownMs;
     }
@@ -905,7 +904,9 @@ async function executeWithGeminiKeyFailover<T>(
     options?.workload === 'lyrics-search' ||
     options?.workload === 'dance-choreo' ||
     options?.workload === 'tts';
-  const attemptTimeoutMs = options?.timeoutMs ?? (isHeavyWorkload ? 45_000 : 28_000);
+  const attemptTimeoutMs =
+    options?.timeoutMs ??
+    (isHeavyWorkload ? 75_000 : options?.workload === 'voice-chat' ? 25_000 : 45_000);
 
   for (const { entry, apiKey, model } of pairs) {
     if (!isKeyModelAvailable(apiKey, model, Date.now(), options?.workload)) {
@@ -945,6 +946,9 @@ async function executeWithGeminiKeyFailover<T>(
         console.warn(
           `Gemini key #${entry.index + 1}/${entries.length} (${entry.envName}) failover on ${model} (${reason}), cooldown ${cooldownSec}s.${detail ? ` [${detail}]` : ''}`
         );
+        if (reason === '429_rate') {
+          await new Promise((resolve) => setTimeout(resolve, 180));
+        }
         continue;
       }
       throw err;
@@ -2568,11 +2572,11 @@ async function startServer() {
         }
       }
 
-      const CHUNK_WINDOW = 45;
-      const CHUNK_STEP = 40;
+      const CHUNK_WINDOW = 75;
+      const CHUNK_STEP = 70;
       const specs: Array<{ index: number; startSec: number; endSec: number; durationSec: number }> = [];
 
-      if (actualDurationSec <= 50) {
+      if (actualDurationSec <= 80) {
         specs.push({
           index: 0,
           startSec: 0,
@@ -2623,7 +2627,7 @@ async function startServer() {
               '-ac',
               '1',
               '-b:a',
-              '48k',
+              '32k',
               '-f',
               'mp3',
               outPath,
@@ -2656,7 +2660,7 @@ async function startServer() {
                 '-ac',
                 '1',
                 '-b:a',
-                '48k',
+                '32k',
                 '-f',
                 'mp3',
                 outPath,
@@ -2742,7 +2746,7 @@ async function startServer() {
         const parsed = await executeWithGeminiKeyFailover(
           GEMINI_STORY_MODELS,
           async (client, model) => {
-              const thinkingConfig = getThinkingConfigForModel(model, false);
+              const thinkingConfig = getThinkingConfigForModel(model, true);
               const response = await generateWithTransientRetry(() =>
               client.models.generateContent({
                 model,
@@ -3002,7 +3006,7 @@ async function startServer() {
         const parsed = await executeWithGeminiKeyFailover(
           GEMINI_STORY_MODELS,
           async (client, model) => {
-            const thinkingConfig = getThinkingConfigForModel(model, false);
+            const thinkingConfig = getThinkingConfigForModel(model, true);
             const response = await generateWithTransientRetry(() =>
               client.models.generateContent({
                 model,
@@ -3165,8 +3169,8 @@ async function startServer() {
       return lines;
     }
 
-    // Batch in groups of 22 lines so Gemini NEVER truncates or drops lines on long songs
-    const BATCH_SIZE = 22;
+    // Batch in groups of 35 lines to cut API calls per song while preserving exact line order
+    const BATCH_SIZE = 35;
     const outputLines: LyricLine[] = [...lines];
 
     for (let offset = 0; offset < lines.length; offset += BATCH_SIZE) {
@@ -3325,9 +3329,21 @@ async function startServer() {
         lrclibMatch.syncedLines.length >= 4 &&
         (!audioAsset ||
           (typeof lrclibMatch.lrclibDuration === 'number' &&
-            Math.abs(lrclibMatch.lrclibDuration - durationSec) <= 3.5))
+            Math.abs(lrclibMatch.lrclibDuration - durationSec) <= 8.0))
       ) {
-        const finalLines = await ensureTwoLineBengaliLyrics(lrclibMatch.syncedLines);
+        const syncedAdjusted =
+          typeof lrclibMatch.lrclibDuration === 'number' &&
+          lrclibMatch.lrclibDuration > 15 &&
+          durationSec > 15 &&
+          Math.abs(lrclibMatch.lrclibDuration - durationSec) > 2.0
+            ? lrclibMatch.syncedLines.map((l) => {
+                const scale = durationSec / lrclibMatch.lrclibDuration!;
+                const startSec = Number(Math.max(0, Math.min(durationSec - 1.5, l.startSec * scale)).toFixed(2));
+                const endSec = Number(Math.max(startSec + 0.9, Math.min(durationSec, l.endSec * scale)).toFixed(2));
+                return { ...l, startSec, endSec };
+              })
+            : lrclibMatch.syncedLines;
+        const finalLines = await ensureTwoLineBengaliLyrics(syncedAdjusted);
         const result: SongLyricsPayload = {
           songTitle: lrclibMatch.songTitle || title,
           artist: lrclibMatch.artist || subtitle,
@@ -3678,7 +3694,6 @@ async function startServer() {
     'gemini-4-hydrogen',
     'gemini-3.1-flash-lite-preview',
     'gemini-3-flash-preview',
-    'gemini-3.1-pro-preview',
     'gemini-2.5-flash-lite',
     'gemini-2.5-flash',
   ] as const;
