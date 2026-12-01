@@ -101,9 +101,16 @@ const latestActiveStoryByType: Record<RelationshipType, CachedStoryEntry | null>
   couple: null,
 };
 const inFlightStoryRequests = new Map<string, Promise<CachedStoryEntry['data']>>();
-const keyModelCooldownUntil = new Map<string, number>();
+interface KeyCooldownRecord {
+  until: number;
+  kind: 'rpm' | 'daily' | 'model_zero' | 'not_found' | 'transient' | 'auth';
+}
+
+const keyModelCooldowns = new Map<string, KeyCooldownRecord>();
 const keyGlobalCooldownUntil = new Map<string, number>();
 const keyModelQuotaHits = new Map<string, { count: number; lastHitAt: number }>();
+let lastKnownKeyPoolFingerprint = '';
+let lastAllCooledProbeAt = 0;
 
 type GeminiWorkload =
   | 'story'
@@ -122,11 +129,12 @@ const WORKLOAD_BASE_SLOT: Record<GeminiWorkload, number> = {
   'lyrics-search': 3,
   'lyrics-audio': 4,
   'lyrics-translate': 5,
-  'live-transcribe': 1,
+  'live-transcribe': 6,
   'dance-choreo': 2,
 };
 
 const workloadRoundRobinCursor = new Map<GeminiWorkload, number>();
+let globalRoundRobinCursor = 0;
 
 function loadStoryDiskCache() {
   try {
@@ -251,8 +259,18 @@ const GEMINI_PLACEHOLDER_KEYS = new Set([
 ]);
 
 function parseGeminiKeyValueTokens(rawValue: string): string[] {
-  const outer = rawValue.trim().replace(/^["']+|["']+$/g, '').trim();
+  const outer = rawValue.trim().replace(/^[`"' ]+|[`"' ]+$/g, '').trim();
   if (!outer) return [];
+
+  const cleanToken = (raw: string): string => {
+    let tok = raw.trim().replace(/^[`"' ]+|[`"' ]+$/g, '').trim();
+    // Handle accidentally pasted "GEMINI_API_KEY_2=AIza..." inside a secret value
+    const eqMatch = tok.match(/^(?:GEMINI|GOOGLE)[A-Z0-9_-]*=(.+)$/i);
+    if (eqMatch && eqMatch[1]) {
+      tok = eqMatch[1].trim().replace(/^[`"' ]+|[`"' ]+$/g, '').trim();
+    }
+    return tok;
+  };
 
   if (outer.startsWith('[') && outer.endsWith(']')) {
     try {
@@ -260,7 +278,7 @@ function parseGeminiKeyValueTokens(rawValue: string): string[] {
       if (Array.isArray(parsed)) {
         return parsed
           .filter((item): item is string => typeof item === 'string')
-          .map((item) => item.trim().replace(/^["']+|["']+$/g, '').trim())
+          .map(cleanToken)
           .filter(Boolean);
       }
     } catch {
@@ -269,8 +287,8 @@ function parseGeminiKeyValueTokens(rawValue: string): string[] {
   }
 
   return outer
-    .split(/[\s,;]+/)
-    .map((token) => token.trim().replace(/^["']+|["']+$/g, '').trim())
+    .split(/[\s,;|]+/)
+    .map(cleanToken)
     .filter(Boolean);
 }
 
@@ -291,6 +309,7 @@ function getGeminiKeyEntries(): GeminiKeyEntry[] {
 
   for (let i = 1; i <= 30; i++) {
     orderedVarNames.push(`GEMINI_API_KEY_${i}`);
+    orderedVarNames.push(`GEMINI_API_KEY_0${i}`);
     orderedVarNames.push(`GEMINI_API_KEY${i}`);
     orderedVarNames.push(`GEMINI_KEY_${i}`);
     orderedVarNames.push(`GEMINI_KEY${i}`);
@@ -304,8 +323,9 @@ function getGeminiKeyEntries(): GeminiKeyEntry[] {
     .filter(
       (name) =>
         !name.startsWith('VITE_') &&
-        !/VOICE|MODEL|URL|HOST|PORT|PROJECT|BUCKET|REGION/i.test(name) &&
-        /^(?:GEMINI|GOOGLE_GEMINI|GOOGLE)_(?:API_)?KEYS?(?:[_-]?\d+)?$/i.test(name) &&
+        !/VOICE|TTS|MODEL|URL|HOST|PORT|PROJECT|BUCKET|REGION|OAUTH|CLIENT|SECRET|FIREBASE|MAPS/i.test(name) &&
+        (/^(?:GEMINI|GOOGLE_GEMINI|GOOGLE)_(?:API_)?KEYS?(?:[_-]?\d+)?$/i.test(name) ||
+          /GEMINI.*KEY/i.test(name)) &&
         !orderedVarNames.includes(name)
     )
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -352,6 +372,31 @@ function getKeySig(apiKey: string): string {
   return crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 12);
 }
 
+function getGeminiKeyPoolFingerprint(entries = getGeminiKeyEntries()): string {
+  if (entries.length === 0) return 'none';
+  return crypto
+    .createHash('sha256')
+    .update(entries.map((e) => `${e.envName}:${getKeySig(e.apiKey)}`).join('|'))
+    .digest('hex')
+    .slice(0, 10);
+}
+
+function syncKeyPoolState(): GeminiKeyEntry[] {
+  const entries = getGeminiKeyEntries();
+  const fp = getGeminiKeyPoolFingerprint(entries);
+  if (lastKnownKeyPoolFingerprint && fp !== lastKnownKeyPoolFingerprint) {
+    keyModelCooldowns.clear();
+    keyGlobalCooldownUntil.clear();
+    keyModelQuotaHits.clear();
+    lastAllCooledProbeAt = 0;
+    console.log(
+      `Gemini key pool updated (${entries.length} key(s): [${entries.map((e) => e.envName).join(', ')}]); cleared stale cooldowns.`
+    );
+  }
+  lastKnownKeyPoolFingerprint = fp;
+  return entries;
+}
+
 function createAiClientForKey(apiKey: string, apiVersion?: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
@@ -367,9 +412,16 @@ function createAiClientForKey(apiKey: string, apiVersion?: string): GoogleGenAI 
 function getRotatedKeyEntries(
   entries: GeminiKeyEntry[],
   workload?: GeminiWorkload,
-  rotatePerCall?: boolean
+  rotatePerCall = true
 ): GeminiKeyEntry[] {
-  if (entries.length <= 1 || !workload) return entries;
+  if (entries.length <= 1) return entries;
+  if (!workload) {
+    const startIdx = globalRoundRobinCursor % entries.length;
+    if (rotatePerCall) {
+      globalRoundRobinCursor = (globalRoundRobinCursor + 1) % entries.length;
+    }
+    return [...entries.slice(startIdx), ...entries.slice(0, startIdx)];
+  }
   const baseSlot = WORKLOAD_BASE_SLOT[workload] ?? 0;
   const currentOffset = workloadRoundRobinCursor.get(workload) ?? 0;
   const startIdx = (baseSlot + currentOffset) % entries.length;
@@ -379,10 +431,24 @@ function getRotatedKeyEntries(
   return [...entries.slice(startIdx), ...entries.slice(0, startIdx)];
 }
 
-function isKeyModelAvailable(apiKey: string, model: string, now = Date.now()): boolean {
+function getKeyModelCooldownRecord(apiKey: string, model: string, now = Date.now()): KeyCooldownRecord | null {
   const sig = getKeySig(apiKey);
-  if ((keyGlobalCooldownUntil.get(sig) ?? 0) > now) return false;
-  return (keyModelCooldownUntil.get(`${sig}::${model}`) ?? 0) <= now;
+  const globalUntil = keyGlobalCooldownUntil.get(sig) ?? 0;
+  if (globalUntil > now) {
+    return { until: globalUntil, kind: 'auth' };
+  }
+  const rec = keyModelCooldowns.get(`${sig}::${model}`);
+  if (rec && rec.until > now) {
+    return rec;
+  }
+  if (rec && rec.until <= now) {
+    keyModelCooldowns.delete(`${sig}::${model}`);
+  }
+  return null;
+}
+
+function isKeyModelAvailable(apiKey: string, model: string, now = Date.now()): boolean {
+  return getKeyModelCooldownRecord(apiKey, model, now) === null;
 }
 
 function getAvailableKeyModelPairs(
@@ -391,9 +457,9 @@ function getAvailableKeyModelPairs(
   options?: { workload?: GeminiWorkload; rotatePerCall?: boolean }
 ): Array<{ entry: GeminiKeyEntry; apiKey: string; model: string }> {
   const entries = getRotatedKeyEntries(
-    getGeminiKeyEntries(),
+    syncKeyPoolState(),
     options?.workload,
-    options?.rotatePerCall
+    options?.rotatePerCall ?? true
   );
   const pairs: Array<{ entry: GeminiKeyEntry; apiKey: string; model: string }> = [];
   for (const model of models) {
@@ -406,14 +472,103 @@ function getAvailableKeyModelPairs(
   return pairs;
 }
 
+function getSoonestCooldownSummary(
+  models: readonly string[],
+  now = Date.now()
+): {
+  soonestUntil: number;
+  retryAfterSec: number;
+  allDailyOrAuth: boolean;
+  availableCount: number;
+} {
+  const entries = syncKeyPoolState();
+  if (entries.length === 0) {
+    return { soonestUntil: now + 60_000, retryAfterSec: 60, allDailyOrAuth: false, availableCount: 0 };
+  }
+  let availableCount = 0;
+  let soonestUntil = Number.POSITIVE_INFINITY;
+  let anyNonDailyRecoverable = false;
+
+  for (const model of models) {
+    for (const entry of entries) {
+      const rec = getKeyModelCooldownRecord(entry.apiKey, model, now);
+      if (!rec) {
+        availableCount++;
+      } else {
+        if (rec.until < soonestUntil) {
+          soonestUntil = rec.until;
+        }
+        if (rec.kind !== 'daily' && rec.kind !== 'auth' && rec.kind !== 'model_zero') {
+          anyNonDailyRecoverable = true;
+        }
+      }
+    }
+  }
+
+  if (availableCount > 0 || !Number.isFinite(soonestUntil)) {
+    return { soonestUntil: now, retryAfterSec: 0, allDailyOrAuth: false, availableCount };
+  }
+
+  const retryAfterSec = Math.max(15, Math.min(3600, Math.ceil((soonestUntil - now) / 1000)));
+  return {
+    soonestUntil,
+    retryAfterSec,
+    allDailyOrAuth: !anyNonDailyRecoverable,
+    availableCount,
+  };
+}
+
+function getRecoveryProbePairs(
+  models: readonly string[],
+  now = Date.now(),
+  options?: { workload?: GeminiWorkload }
+): Array<{ entry: GeminiKeyEntry; apiKey: string; model: string; until: number }> {
+  const entries = getRotatedKeyEntries(syncKeyPoolState(), options?.workload, false);
+  const candidates: Array<{ entry: GeminiKeyEntry; apiKey: string; model: string; until: number }> = [];
+  for (const model of models) {
+    for (const entry of entries) {
+      const rec = getKeyModelCooldownRecord(entry.apiKey, model, now);
+      if (!rec) {
+        candidates.push({ entry, apiKey: entry.apiKey, model, until: now });
+      } else if (rec.kind !== 'auth' && rec.kind !== 'not_found') {
+        candidates.push({ entry, apiKey: entry.apiKey, model, until: rec.until });
+      }
+    }
+  }
+  return candidates.sort((a, b) => a.until - b.until);
+}
+
+function extractErrorStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const rec = err as { status?: unknown; statusCode?: unknown; code?: unknown };
+  for (const v of [rec.status, rec.statusCode, rec.code]) {
+    if (typeof v === 'number' && v >= 100 && v < 600) return v;
+  }
+  return undefined;
+}
+
+function formatErrorMessageWithStatus(err: unknown): string {
+  const base = err instanceof Error ? err.message : String(err);
+  const status = extractErrorStatus(err);
+  if (status && !base.includes(String(status))) {
+    return `[HTTP ${status}] ${base}`;
+  }
+  return base;
+}
+
 function isKeyAuthFailure(msg: string): boolean {
   const lower = msg.toLowerCase();
   return (
     lower.includes('api_key_invalid') ||
     lower.includes('api key not valid') ||
     lower.includes('api key expired') ||
+    lower.includes('api key was reported as leaked') ||
+    lower.includes('reported as leaked') ||
     lower.includes('permission_denied') ||
+    lower.includes('caller does not have permission') ||
     lower.includes('unauthenticated') ||
+    lower.includes('has not been used in project') ||
+    lower.includes('is disabled') ||
     msg.includes('401') ||
     msg.includes('403') ||
     (msg.includes('400') && (lower.includes('api key') || lower.includes('api_key')))
@@ -426,6 +581,8 @@ function isKeyFailoverError(msg: string): boolean {
     isQuotaExhaustedError(msg) ||
     isKeyAuthFailure(msg) ||
     lower.includes('unavailable') ||
+    lower.includes('overloaded') ||
+    lower.includes('high demand') ||
     msg.includes('503') ||
     msg.includes('502') ||
     msg.includes('504') ||
@@ -434,9 +591,13 @@ function isKeyFailoverError(msg: string): boolean {
     lower.includes('deadline_exceeded') ||
     lower.includes('etimedout') ||
     lower.includes('econnreset') ||
+    lower.includes('econnrefused') ||
+    lower.includes('socket hang up') ||
     lower.includes('fetch failed') ||
     lower.includes('not_found') ||
-    msg.includes('404')
+    msg.includes('404') ||
+    (msg.includes('400') &&
+      (lower.includes('thinking') || lower.includes('not supported') || lower.includes('tool')))
   );
 }
 
@@ -445,39 +606,54 @@ function markKeyModelCooldown(apiKey: string, model: string, msg: string): numbe
   const ck = `${sig}::${model}`;
   const now = Date.now();
   const lower = msg.toLowerCase();
-  let cooldownMs = 65 * 1000;
 
   if (isKeyAuthFailure(msg)) {
-    cooldownMs = 30 * 60 * 1000;
+    const cooldownMs = 30 * 60 * 1000;
     keyGlobalCooldownUntil.set(sig, now + cooldownMs);
     return cooldownMs;
   }
 
   if (isQuotaExhaustedError(msg)) {
     const parsedDelay = parseRetryDelaySeconds(msg);
-    if (isDailyQuotaError(msg)) {
-      cooldownMs = Math.min(Math.max(parsedDelay * 1000, 30 * 60 * 1000), 12 * 60 * 60 * 1000);
-    } else {
-      const prev = keyModelQuotaHits.get(ck);
-      const count = prev && now - prev.lastHitAt < 30 * 60 * 1000 ? prev.count + 1 : 1;
-      keyModelQuotaHits.set(ck, { count, lastHitAt: now });
-      const escalatedMinMs = count >= 3 ? 30 * 60 * 1000 : count === 2 ? 5 * 60 * 1000 : 65 * 1000;
-      cooldownMs = Math.max(parsedDelay * 1000, escalatedMinMs);
+    if (lower.includes('limit: 0')) {
+      // Model-specific zero free-tier quota on this key/project: skip only this (key, model)
+      const cooldownMs = 20 * 60 * 1000;
+      keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'model_zero' });
+      return cooldownMs;
     }
-  } else if (lower.includes('not_found') || msg.includes('404')) {
-    cooldownMs = 15 * 60 * 1000;
-  } else {
-    cooldownMs = 45 * 1000;
+
+    if (isDailyQuotaError(msg)) {
+      // True daily quota (explicit PerDay / GenerateRequestsPerDay / >= 30m retryDelay)
+      const cooldownMs = Math.min(Math.max(parsedDelay * 1000, 15 * 60 * 1000), 2 * 60 * 60 * 1000);
+      keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'daily' });
+      return cooldownMs;
+    }
+
+    // Short-lived RPM / TPM / burst quota: recover right after the 1-minute window resets!
+    const prev = keyModelQuotaHits.get(ck);
+    const count = prev && now - prev.lastHitAt < 3 * 60 * 1000 ? prev.count + 1 : 1;
+    keyModelQuotaHits.set(ck, { count, lastHitAt: now });
+    const baseMs = parsedDelay > 0 ? (parsedDelay + 2) * 1000 : count >= 2 ? 65 * 1000 : 35 * 1000;
+    const cooldownMs = Math.min(Math.max(baseMs, 25 * 1000), 120 * 1000);
+    keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'rpm' });
+    return cooldownMs;
   }
 
-  keyModelCooldownUntil.set(ck, now + cooldownMs);
+  if (lower.includes('not_found') || msg.includes('404')) {
+    const cooldownMs = 15 * 60 * 1000;
+    keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
+    return cooldownMs;
+  }
+
+  const cooldownMs = 20 * 1000;
+  keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'transient' });
   return cooldownMs;
 }
 
 function clearKeyModelCooldownState(apiKey: string, model: string): void {
   const sig = getKeySig(apiKey);
   const ck = `${sig}::${model}`;
-  keyModelCooldownUntil.delete(ck);
+  keyModelCooldowns.delete(ck);
   keyModelQuotaHits.delete(ck);
 }
 
@@ -486,24 +662,68 @@ async function executeWithGeminiKeyFailover<T>(
   task: (ai: GoogleGenAI, model: string) => Promise<T>,
   options?: { apiVersion?: string; workload?: GeminiWorkload; rotatePerCall?: boolean }
 ): Promise<T> {
-  const entries = getGeminiKeyEntries();
+  const entries = syncKeyPoolState();
   if (entries.length === 0) {
     const err = new Error('GEMINI_API_KEY সেট করা নেই। Settings > Secrets থেকে API Key যুক্ত করুন।');
     (err as Error & { statusCode?: number }).statusCode = 503;
     throw err;
   }
 
-  const pairs = getAvailableKeyModelPairs(models, Date.now(), {
+  let pairs = getAvailableKeyModelPairs(models, Date.now(), {
     workload: options?.workload,
-    rotatePerCall: options?.rotatePerCall,
+    rotatePerCall: options?.rotatePerCall ?? true,
   });
+
   if (pairs.length === 0) {
-    const err = new Error('সবগুলো Gemini API Key-এর ফ্রি কোটা সাময়িকভাবে পূর্ণ হয়েছে।');
-    (err as Error & { statusCode?: number }).statusCode = 429;
+    const now = Date.now();
+    const summary = getSoonestCooldownSummary(models, now);
+    const waitMs = summary.soonestUntil - now;
+    if (waitMs > 0 && waitMs <= 3500) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs + 100));
+      pairs = getAvailableKeyModelPairs(models, Date.now(), {
+        workload: options?.workload,
+        rotatePerCall: false,
+      });
+    }
+
+    // If all keys are in cooldown but at least 15s elapsed since our last probe, try soonest-expiring keys once
+    if (pairs.length === 0 && now - lastAllCooledProbeAt >= 15_000) {
+      lastAllCooledProbeAt = now;
+      const probeCandidates = getRecoveryProbePairs(models, now, { workload: options?.workload });
+      // Pick up to entries.length soonest pairs across distinct keys
+      const seenProbeKeys = new Set<string>();
+      for (const cand of probeCandidates) {
+        if (!seenProbeKeys.has(cand.apiKey)) {
+          seenProbeKeys.add(cand.apiKey);
+          pairs.push({ entry: cand.entry, apiKey: cand.apiKey, model: cand.model });
+        }
+      }
+      if (pairs.length === 0 && probeCandidates.length > 0) {
+        pairs.push({
+          entry: probeCandidates[0].entry,
+          apiKey: probeCandidates[0].apiKey,
+          model: probeCandidates[0].model,
+        });
+      }
+    }
+  }
+
+  if (pairs.length === 0) {
+    const summary = getSoonestCooldownSummary(models, Date.now());
+    const err = new Error(
+      summary.allDailyOrAuth
+        ? `সবগুলো Gemini API Key (${entries.length}টি)-এর দৈনিক কোটা সাময়িকভাবে পূর্ণ হয়েছে।`
+        : `সবগুলো Gemini API Key (${entries.length}টি) সাময়িকভাবে ব্যস্ত — ${summary.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
+    ) as Error & { statusCode?: number; retryAfterSec?: number; allDailyExhausted?: boolean };
+    err.statusCode = 429;
+    err.retryAfterSec = summary.retryAfterSec;
+    err.allDailyExhausted = summary.allDailyOrAuth;
     throw err;
   }
 
   let lastError: unknown;
+  let lastFailoverWasDailyOnly = true;
+
   for (const { entry, apiKey, model } of pairs) {
     const ai = createAiClientForKey(apiKey, options?.apiVersion);
     try {
@@ -512,11 +732,14 @@ async function executeWithGeminiKeyFailover<T>(
       return result;
     } catch (err) {
       lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = formatErrorMessageWithStatus(err);
       if (isKeyFailoverError(msg)) {
+        if (!isDailyQuotaError(msg) && !isKeyAuthFailure(msg)) {
+          lastFailoverWasDailyOnly = false;
+        }
         const cooldownMs = markKeyModelCooldown(apiKey, model, msg);
         console.warn(
-          `Gemini key #${entry.index + 1} (${entry.envName}) failover on ${model}, cooldown ${Math.round(cooldownMs / 1000)}s.`
+          `Gemini key #${entry.index + 1}/${entries.length} (${entry.envName}) failover on ${model}, cooldown ${Math.round(cooldownMs / 1000)}s.`
         );
         continue;
       }
@@ -524,16 +747,42 @@ async function executeWithGeminiKeyFailover<T>(
     }
   }
 
+  const finalMsg = formatErrorMessageWithStatus(lastError);
+  if (isQuotaExhaustedError(finalMsg)) {
+    const summary = getSoonestCooldownSummary(models, Date.now());
+    const err = new Error(finalMsg) as Error & {
+      statusCode?: number;
+      retryAfterSec?: number;
+      allDailyExhausted?: boolean;
+    };
+    err.statusCode = 429;
+    err.retryAfterSec = summary.retryAfterSec || Math.max(30, parseRetryDelaySeconds(finalMsg) || 45);
+    err.allDailyExhausted = lastFailoverWasDailyOnly && summary.allDailyOrAuth;
+    throw err;
+  }
+
   throw lastError ?? new Error('All Gemini keys/models exhausted.');
 }
 
 function parseRetryDelaySeconds(msg: string): number {
-  const match = msg.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i) || msg.match(/retry in\s*(\d+)h/i);
-  if (match && match[1]) {
-    if (msg.match(/retry in\s*(\d+)h/i) && !msg.includes('"retryDelay"')) {
-      return Number(match[1]) * 3600;
-    }
-    const sec = Math.ceil(Number(match[1]));
+  const jsonDelay = msg.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+  if (jsonDelay && jsonDelay[1]) {
+    const sec = Math.ceil(Number(jsonDelay[1]));
+    if (Number.isFinite(sec) && sec > 0) return sec;
+  }
+  const proseHours = msg.match(/retry in\s*(\d+(?:\.\d+)?)\s*h(?:ours?)?/i);
+  if (proseHours && proseHours[1]) {
+    const sec = Math.ceil(Number(proseHours[1]) * 3600);
+    if (Number.isFinite(sec) && sec > 0) return sec;
+  }
+  const proseMinSec = msg.match(/retry in\s*(\d+)m(?:in(?:utes?)?)?\s*(\d+(?:\.\d+)?)s/i);
+  if (proseMinSec && proseMinSec[1] && proseMinSec[2]) {
+    const sec = Math.ceil(Number(proseMinSec[1]) * 60 + Number(proseMinSec[2]));
+    if (Number.isFinite(sec) && sec > 0) return sec;
+  }
+  const proseSec = msg.match(/retry in\s*(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?/i);
+  if (proseSec && proseSec[1]) {
+    const sec = Math.ceil(Number(proseSec[1]));
     if (Number.isFinite(sec) && sec > 0) return sec;
   }
   return 0;
@@ -557,12 +806,14 @@ function isQuotaExhaustedError(msg: string): boolean {
 function isDailyQuotaError(msg: string): boolean {
   if (!isQuotaExhaustedError(msg)) return false;
   const lower = msg.toLowerCase();
+  if (lower.includes('limit: 0')) return false; // handled separately as model-specific zero limit
   return (
     lower.includes('perday') ||
+    lower.includes('per_day') ||
     lower.includes('generaterequestsperday') ||
-    lower.includes('limit: 0') ||
-    lower.includes('exceeded your current quota') ||
-    parseRetryDelaySeconds(msg) > 90
+    lower.includes('requestsperday') ||
+    /retry in\s*\d+(?:\.\d+)?\s*h/i.test(msg) ||
+    parseRetryDelaySeconds(msg) >= 1800
   );
 }
 
@@ -573,7 +824,7 @@ async function generateWithTransientRetry<T>(fn: () => Promise<T>, maxAttempts =
       return await fn();
     } catch (err) {
       lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = formatErrorMessageWithStatus(err);
       if (isQuotaExhaustedError(msg) || isKeyAuthFailure(msg)) {
         // Never retry quota exhaustion or key auth failures on the same key; immediately swap keys
         throw err;
@@ -673,34 +924,7 @@ async function startServer() {
       return;
     }
 
-    // 3. Check if all candidate (key, model) pairs are already in quota cooldown
-    const checkNow = Date.now();
-    const availablePairs = getAvailableKeyModelPairs(GEMINI_STORY_MODELS, checkNow, {
-      workload: 'story',
-    });
-    if (availablePairs.length === 0) {
-      const allCooldowns: number[] = [];
-      for (const m of GEMINI_STORY_MODELS) {
-        for (const k of getGeminiApiKeys()) {
-          const sig = getKeySig(k);
-          allCooldowns.push(
-            Math.max(
-              keyGlobalCooldownUntil.get(sig) ?? 0,
-              keyModelCooldownUntil.get(`${sig}::${m}`) ?? checkNow + 600_000
-            )
-          );
-        }
-      }
-      const soonestUntil = allCooldowns.length > 0 ? Math.min(...allCooldowns) : checkNow + 600_000;
-      const retryAfterSec = Math.max(60, Math.ceil((soonestUntil - checkNow) / 1000));
-      res.setHeader('Retry-After', String(retryAfterSec));
-      res.status(429).json({
-        error: 'সবগুলো Gemini ফ্রি-টিয়ার দৈনিক কোটা শেষ হয়েছে।',
-        quotaExhausted: true,
-        retryAfterSec,
-      });
-      return;
-    }
+    // 3. Let executeWithGeminiKeyFailover pick available keys or probe soonest-expiring keys cleanly
 
     const existingContext = Array.isArray(body.existingStoryContext)
       ? body.existingStoryContext.slice(0, 14).join('\n')
@@ -952,14 +1176,24 @@ async function startServer() {
       const result = await generationPromise;
       res.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (isQuotaExhaustedError(msg)) {
-        const retryAfterSec = Math.max(60, parseRetryDelaySeconds(msg) || 900);
+      const msg = formatErrorMessageWithStatus(err);
+      const explicitStatus = (
+        err as Error & { statusCode?: number; retryAfterSec?: number; allDailyExhausted?: boolean }
+      );
+      if (isQuotaExhaustedError(msg) || explicitStatus.statusCode === 429) {
+        const retryAfterSec = Math.max(
+          20,
+          Math.min(180, explicitStatus.retryAfterSec || parseRetryDelaySeconds(msg) || 45)
+        );
         res.setHeader('Retry-After', String(retryAfterSec));
         res.status(429).json({
-          error: 'আজকের Gemini ফ্রি-টিয়ার কোটা পূর্ণ হয়েছে।',
+          error: explicitStatus.allDailyExhausted
+            ? 'সবগুলো Gemini API Key-এর দৈনিক কোটা পূর্ণ হয়েছে।'
+            : 'সবগুলো Gemini API Key সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।',
           quotaExhausted: true,
           retryAfterSec,
+          keyCount: getGeminiApiKeys().length,
+          keyPoolFingerprint: getGeminiKeyPoolFingerprint(),
         });
         return;
       }
@@ -2808,13 +3042,7 @@ async function startServer() {
       return;
     }
 
-    if (getAvailableKeyModelPairs(GEMINI_STORY_MODELS, now, { workload: 'lyrics-search' }).length === 0) {
-      res.status(429).json({
-        error: 'সবগুলো Gemini কোটা সাময়িকভাবে পূর্ণ হয়েছে।',
-        quotaExhausted: true,
-      });
-      return;
-    }
+    // 3. Do not hard-reject before checking lrclibMatch or executeWithGeminiKeyFailover key probing
 
     const fetchLyricsTask = async (): Promise<SongLyricsPayload> => {
       let lastError: unknown;
@@ -4149,8 +4377,10 @@ async function startServer() {
 
   app.get('/api/voice-chat/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const geminiKeys = getGeminiApiKeys();
+    const entries = syncKeyPoolState();
+    const geminiKeys = entries.map((e) => e.apiKey);
     const geminiKeyNames = getGeminiKeyEnvNames();
+    const storyAvailability = getSoonestCooldownSummary(GEMINI_STORY_MODELS, Date.now());
     const defaultGeminiVoiceRaw = getEnvSecretFirst([
       'GEMINI_VOICE_ID',
       'GEMINI_TTS_VOICE_ID',
@@ -4170,6 +4400,8 @@ async function startServer() {
       geminiConfigured: geminiKeys.length > 0,
       geminiKeyCount: geminiKeys.length,
       geminiKeyNames,
+      geminiKeyPoolFingerprint: getGeminiKeyPoolFingerprint(entries),
+      geminiAvailablePairs: storyAvailability.availableCount,
       defaultGeminiVoiceConfigured: defaultGeminiVoiceValid,
       defaultGeminiVoicePreview: defaultGeminiVoiceValid
         ? formatVoiceIdPreview(defaultGeminiVoiceRaw)
@@ -5098,10 +5330,15 @@ async function startServer() {
     };
 
     try {
-      const pairs = getAvailableKeyModelPairs(['gemini-3.5-transcribe-live'], Date.now(), {
+      let pairs = getAvailableKeyModelPairs(['gemini-3.5-transcribe-live'], Date.now(), {
         workload: 'live-transcribe',
         rotatePerCall: true,
       });
+      if (pairs.length === 0) {
+        pairs = getRecoveryProbePairs(['gemini-3.5-transcribe-live'], Date.now(), {
+          workload: 'live-transcribe',
+        });
+      }
       if (pairs.length === 0) {
         clientWs.send(JSON.stringify({ error: 'Gemini Live key unavailable' }));
         closeAll();

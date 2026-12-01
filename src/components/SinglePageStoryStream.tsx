@@ -106,23 +106,42 @@ function writeStoredEnrichment(signature: string, data: GeminiEmotionalEnrichmen
 
 function isClientQuotaCooldownActive(): boolean {
   try {
-    const raw = window.localStorage.getItem(CLIENT_QUOTA_COOLDOWN_KEY);
+    window.localStorage.removeItem(CLIENT_QUOTA_COOLDOWN_KEY);
+    const raw = window.localStorage.getItem(`${CLIENT_QUOTA_COOLDOWN_KEY}_v2`);
     if (!raw) return false;
-    const until = Number(raw);
-    if (Number.isFinite(until) && Date.now() < until) {
+    const parsed = JSON.parse(raw) as { until?: number };
+    if (typeof parsed.until === 'number' && Date.now() < parsed.until) {
       return true;
     }
-    window.localStorage.removeItem(CLIENT_QUOTA_COOLDOWN_KEY);
+    window.localStorage.removeItem(`${CLIENT_QUOTA_COOLDOWN_KEY}_v2`);
     return false;
   } catch {
     return false;
   }
 }
 
-function setClientQuotaCooldown(retryAfterSec?: number) {
+function readClientQuotaCooldownMeta(): { until: number; keyCount?: number; fp?: string } | null {
   try {
-    const boundedSec = Math.min(Math.max(Number(retryAfterSec) || 600, 120), 900);
-    window.localStorage.setItem(CLIENT_QUOTA_COOLDOWN_KEY, String(Date.now() + boundedSec * 1000));
+    const raw = window.localStorage.getItem(`${CLIENT_QUOTA_COOLDOWN_KEY}_v2`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { until?: number; keyCount?: number; fp?: string };
+    if (typeof parsed.until === 'number' && Date.now() < parsed.until) {
+      return { until: parsed.until, keyCount: parsed.keyCount, fp: parsed.fp };
+    }
+    window.localStorage.removeItem(`${CLIENT_QUOTA_COOLDOWN_KEY}_v2`);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function setClientQuotaCooldown(retryAfterSec?: number, keyCount?: number, fp?: string) {
+  try {
+    const boundedSec = Math.min(Math.max(Number(retryAfterSec) || 45, 20), 60);
+    window.localStorage.setItem(
+      `${CLIENT_QUOTA_COOLDOWN_KEY}_v2`,
+      JSON.stringify({ until: Date.now() + boundedSec * 1000, keyCount, fp })
+    );
   } catch {
     // Ignore localStorage errors
   }
@@ -131,6 +150,7 @@ function setClientQuotaCooldown(retryAfterSec?: number) {
 function clearClientQuotaCooldown() {
   try {
     window.localStorage.removeItem(CLIENT_QUOTA_COOLDOWN_KEY);
+    window.localStorage.removeItem(`${CLIENT_QUOTA_COOLDOWN_KEY}_v2`);
   } catch {
     // Ignore
   }
@@ -278,18 +298,45 @@ export function SinglePageStoryStream({
       return;
     }
 
-    if (isClientQuotaCooldownActive()) {
-      setIsLoadingAi(false);
-      setAiError('quota');
-      return;
-    }
-
+    const activeCooldownMeta = isClientQuotaCooldownActive() ? readClientQuotaCooldownMeta() : null;
     setIsLoadingAi(true);
 
     const delayMs = weather.isLive ? 0 : 400;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
+        if (activeCooldownMeta) {
+          const statusRes = await fetch('/api/voice-chat/status', {
+            cache: 'no-store',
+            signal: controller.signal,
+          }).catch(() => null);
+          if (statusRes?.ok) {
+            const st = (await statusRes.json().catch(() => ({}))) as {
+              geminiKeyCount?: number;
+              geminiKeyPoolFingerprint?: string;
+              geminiAvailablePairs?: number;
+            };
+            const poolChanged =
+              (typeof st.geminiKeyCount === 'number' &&
+                typeof activeCooldownMeta.keyCount === 'number' &&
+                st.geminiKeyCount !== activeCooldownMeta.keyCount) ||
+              (typeof st.geminiKeyPoolFingerprint === 'string' &&
+                typeof activeCooldownMeta.fp === 'string' &&
+                st.geminiKeyPoolFingerprint !== activeCooldownMeta.fp) ||
+              (typeof st.geminiAvailablePairs === 'number' && st.geminiAvailablePairs > 0);
+            if (!poolChanged) {
+              setIsLoadingAi(false);
+              setAiError('quota');
+              return;
+            }
+            clearClientQuotaCooldown();
+          } else {
+            setIsLoadingAi(false);
+            setAiError('quota');
+            return;
+          }
+        }
+
         const contextLines = extractStoryContextLines(baseWeatherStanzas);
         const res = await fetch('/api/story/emotional-enrich', {
           method: 'POST',
@@ -319,10 +366,12 @@ export function SinglePageStoryStream({
           error?: string;
           quotaExhausted?: boolean;
           retryAfterSec?: number;
+          keyCount?: number;
+          keyPoolFingerprint?: string;
         };
 
         if (res.status === 429 || raw.quotaExhausted) {
-          setClientQuotaCooldown(raw.retryAfterSec);
+          setClientQuotaCooldown(raw.retryAfterSec, raw.keyCount, raw.keyPoolFingerprint);
           setIsLoadingAi(false);
           setAiError('quota');
           return;
