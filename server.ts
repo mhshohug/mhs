@@ -90,14 +90,16 @@ const GEMINI_STORY_MODELS = [
 function getThinkingConfigForModel(
   model: string,
   preferMinimal = false
-): { thinkingLevel: ThinkingLevel } | undefined {
+): { thinkingLevel?: ThinkingLevel; thinkingBudget?: number } | undefined {
   if (/^gemini-4/i.test(model)) {
     return { thinkingLevel: ThinkingLevel.LOW };
   }
   if (/^gemini-3/i.test(model)) {
     return { thinkingLevel: preferMinimal ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW };
   }
-  // Gemini 2.5 models do not accept thinkingLevel
+  if (/^gemini-2\.5-flash$/i.test(model) && preferMinimal) {
+    return { thinkingBudget: 0 };
+  }
   return undefined;
 }
 const STORY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -129,11 +131,30 @@ interface KeyCooldownRecord {
 
 const keyModelCooldowns = new Map<string, KeyCooldownRecord>();
 const keyGlobalCooldownUntil = new Map<string, number>();
-const modelGlobalCooldownUntil = new Map<string, number>();
+const modelGlobalCooldownUntil = new Map<string, { until: number; kind: 'not_found' | 'transient' }>();
+const workloadModelCooldownUntil = new Map<string, number>();
 const modelTransientHits = new Map<string, { count: number; lastHitAt: number }>();
 const keyModelQuotaHits = new Map<string, { count: number; lastHitAt: number }>();
+interface FailoverEventLog {
+  at: string;
+  workload: string;
+  keyEnv: string;
+  model: string;
+  reason: string;
+  cooldownSec: number;
+  detail?: string;
+}
+const lastFailoverEvents: FailoverEventLog[] = [];
 let lastKnownKeyPoolFingerprint = '';
 let lastAllCooledProbeAt = 0;
+
+function sanitizeErrorDetail(msg: string, maxLen = 140): string {
+  return msg
+    .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
 
 type GeminiWorkload =
   | 'story'
@@ -411,8 +432,10 @@ function syncKeyPoolState(): GeminiKeyEntry[] {
     keyModelCooldowns.clear();
     keyGlobalCooldownUntil.clear();
     modelGlobalCooldownUntil.clear();
+    workloadModelCooldownUntil.clear();
     modelTransientHits.clear();
     keyModelQuotaHits.clear();
+    lastFailoverEvents.length = 0;
     lastAllCooledProbeAt = 0;
     console.log(
       `Gemini key pool updated (${entries.length} key(s): [${entries.map((e) => e.envName).join(', ')}]); cleared stale cooldowns.`
@@ -456,15 +479,29 @@ function getRotatedKeyEntries(
   return [...entries.slice(startIdx), ...entries.slice(0, startIdx)];
 }
 
-function getKeyModelCooldownRecord(apiKey: string, model: string, now = Date.now()): KeyCooldownRecord | null {
+function getKeyModelCooldownRecord(
+  apiKey: string,
+  model: string,
+  now = Date.now(),
+  workload?: GeminiWorkload
+): KeyCooldownRecord | null {
   const sig = getKeySig(apiKey);
   const globalUntil = keyGlobalCooldownUntil.get(sig) ?? 0;
   if (globalUntil > now) {
     return { until: globalUntil, kind: 'auth' };
   }
-  const modelUntil = modelGlobalCooldownUntil.get(model) ?? 0;
-  if (modelUntil > now) {
-    return { until: modelUntil, kind: 'transient' };
+  const modelRec = modelGlobalCooldownUntil.get(model);
+  if (modelRec && modelRec.until > now) {
+    return { until: modelRec.until, kind: modelRec.kind };
+  }
+  if (modelRec && modelRec.until <= now) {
+    modelGlobalCooldownUntil.delete(model);
+  }
+  if (workload) {
+    const wlUntil = workloadModelCooldownUntil.get(`${workload}::${model}`) ?? 0;
+    if (wlUntil > now) {
+      return { until: wlUntil, kind: 'transient' };
+    }
   }
   const rec = keyModelCooldowns.get(`${sig}::${model}`);
   if (rec && rec.until > now) {
@@ -476,8 +513,13 @@ function getKeyModelCooldownRecord(apiKey: string, model: string, now = Date.now
   return null;
 }
 
-function isKeyModelAvailable(apiKey: string, model: string, now = Date.now()): boolean {
-  return getKeyModelCooldownRecord(apiKey, model, now) === null;
+function isKeyModelAvailable(
+  apiKey: string,
+  model: string,
+  now = Date.now(),
+  workload?: GeminiWorkload
+): boolean {
+  return getKeyModelCooldownRecord(apiKey, model, now, workload) === null;
 }
 
 function getAvailableKeyModelPairs(
@@ -498,7 +540,7 @@ function getAvailableKeyModelPairs(
     for (let mIdx = 0; mIdx < models.length; mIdx++) {
       const model = models[mIdx];
       const entry = entries[(round + mIdx) % entries.length];
-      if (isKeyModelAvailable(entry.apiKey, model, now)) {
+      if (isKeyModelAvailable(entry.apiKey, model, now, options?.workload)) {
         pairs.push({ entry, apiKey: entry.apiKey, model });
       }
     }
@@ -590,7 +632,7 @@ function formatErrorMessageWithStatus(err: unknown): string {
   return base;
 }
 
-function isKeyAuthFailure(msg: string): boolean {
+function isKeyAuthFailure(msg: string, status?: number): boolean {
   const lower = msg.toLowerCase();
   return (
     lower.includes('api_key_invalid') ||
@@ -603,24 +645,56 @@ function isKeyAuthFailure(msg: string): boolean {
     lower.includes('unauthenticated') ||
     lower.includes('has not been used in project') ||
     lower.includes('is disabled') ||
-    msg.includes('401') ||
-    msg.includes('403') ||
-    (msg.includes('400') && (lower.includes('api key') || lower.includes('api_key')))
+    status === 401 ||
+    status === 403 ||
+    /\b401\b/.test(msg) ||
+    /\b403\b/.test(msg) ||
+    ((status === 400 || /\b400\b/.test(msg)) &&
+      (lower.includes('api key') || lower.includes('api_key')))
   );
 }
 
-function isKeyFailoverError(msg: string): boolean {
+function isModelNotFoundError(msg: string, status?: number): boolean {
+  const lower = msg.toLowerCase();
+  if (status === 404) return true;
+  if (lower.includes('not_found') && (lower.includes('model') || /\b404\b/.test(msg))) return true;
+  return /\b404\b/.test(msg) && (lower.includes('model') || lower.includes('not found'));
+}
+
+function isModelBadRequestError(msg: string, status?: number): boolean {
+  const lower = msg.toLowerCase();
+  const is400 = status === 400 || /\b400\b/.test(msg) || lower.includes('invalid_argument');
+  if (!is400) return false;
+  return (
+    lower.includes('thinking') ||
+    lower.includes('not supported') ||
+    lower.includes('unsupported') ||
+    lower.includes('not enabled') ||
+    lower.includes('tool') ||
+    lower.includes('search') ||
+    lower.includes('grounding') ||
+    lower.includes('schema') ||
+    lower.includes('response_mime_type') ||
+    lower.includes('responsemimetype') ||
+    lower.includes('invalid argument') ||
+    lower.includes('invalid_argument') ||
+    lower.includes('model')
+  );
+}
+
+function isKeyFailoverError(msg: string, status?: number): boolean {
   const lower = msg.toLowerCase();
   return (
-    isQuotaExhaustedError(msg) ||
-    isKeyAuthFailure(msg) ||
+    isQuotaExhaustedError(msg, status) ||
+    isKeyAuthFailure(msg, status) ||
     lower.includes('unavailable') ||
     lower.includes('overloaded') ||
     lower.includes('high demand') ||
-    msg.includes('503') ||
-    msg.includes('502') ||
-    msg.includes('504') ||
-    msg.includes('500') ||
+    status === 503 ||
+    status === 502 ||
+    status === 504 ||
+    status === 500 ||
+    /\b50[0234]\b/.test(msg) ||
     lower.includes('internal') ||
     lower.includes('deadline_exceeded') ||
     lower.includes('etimedout') ||
@@ -628,39 +702,45 @@ function isKeyFailoverError(msg: string): boolean {
     lower.includes('econnrefused') ||
     lower.includes('socket hang up') ||
     lower.includes('fetch failed') ||
-    lower.includes('not_found') ||
-    msg.includes('404') ||
-    (msg.includes('400') &&
-      (lower.includes('thinking') || lower.includes('not supported') || lower.includes('tool')))
+    isModelNotFoundError(msg, status) ||
+    isModelBadRequestError(msg, status)
   );
 }
 
-function summarizeFailoverReason(msg: string): string {
+function summarizeFailoverReason(msg: string, status?: number): string {
   const lower = msg.toLowerCase();
-  if (isKeyAuthFailure(msg)) return 'auth';
+  if (isKeyAuthFailure(msg, status)) return 'auth';
   if (lower.includes('limit: 0')) return 'model_limit_0';
-  if (isDailyQuotaError(msg)) return '429_daily';
-  if (isQuotaExhaustedError(msg)) return '429_rate';
-  if (lower.includes('not_found') || msg.includes('404')) return '404_not_found';
-  if (msg.includes('503') || lower.includes('unavailable') || lower.includes('overloaded')) return '503_unavailable';
-  if (msg.includes('500') || lower.includes('internal')) return '500_internal';
-  if (msg.includes('400')) return '400_unsupported';
+  if (isDailyQuotaError(msg, status)) return '429_daily';
+  if (isQuotaExhaustedError(msg, status)) return '429_rate';
+  if (isModelNotFoundError(msg, status)) return '404_not_found';
+  if (status === 503 || /\b503\b/.test(msg) || lower.includes('unavailable') || lower.includes('overloaded')) {
+    return '503_unavailable';
+  }
+  if (status === 500 || /\b500\b/.test(msg) || lower.includes('internal')) return '500_internal';
+  if (isModelBadRequestError(msg, status)) return '400_unsupported';
   return 'transient';
 }
 
-function markKeyModelCooldown(apiKey: string, model: string, msg: string): number {
+function markKeyModelCooldown(
+  apiKey: string,
+  model: string,
+  msg: string,
+  workload?: GeminiWorkload,
+  status?: number
+): number {
   const sig = getKeySig(apiKey);
   const ck = `${sig}::${model}`;
   const now = Date.now();
   const lower = msg.toLowerCase();
 
-  if (isKeyAuthFailure(msg)) {
+  if (isKeyAuthFailure(msg, status)) {
     const cooldownMs = 30 * 60 * 1000;
     keyGlobalCooldownUntil.set(sig, now + cooldownMs);
     return cooldownMs;
   }
 
-  if (isQuotaExhaustedError(msg)) {
+  if (isQuotaExhaustedError(msg, status)) {
     const parsedDelay = parseRetryDelaySeconds(msg);
     if (lower.includes('limit: 0')) {
       const cooldownMs = 20 * 60 * 1000;
@@ -668,7 +748,7 @@ function markKeyModelCooldown(apiKey: string, model: string, msg: string): numbe
       return cooldownMs;
     }
 
-    if (isDailyQuotaError(msg)) {
+    if (isDailyQuotaError(msg, status)) {
       const cooldownMs = Math.min(Math.max(parsedDelay * 1000, 15 * 60 * 1000), 2 * 60 * 60 * 1000);
       keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'daily' });
       return cooldownMs;
@@ -683,26 +763,30 @@ function markKeyModelCooldown(apiKey: string, model: string, msg: string): numbe
     return cooldownMs;
   }
 
-  if (lower.includes('not_found') || msg.includes('404')) {
-    const cooldownMs = 15 * 60 * 1000;
+  if (isModelNotFoundError(msg, status)) {
+    const cooldownMs = 5 * 60 * 1000;
     keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
-    modelGlobalCooldownUntil.set(model, now + cooldownMs);
+    modelGlobalCooldownUntil.set(model, { until: now + cooldownMs, kind: 'not_found' });
     return cooldownMs;
   }
 
-  if (msg.includes('400')) {
-    const cooldownMs = 10 * 60 * 1000;
-    keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
-    modelGlobalCooldownUntil.set(model, now + cooldownMs);
+  if (isModelBadRequestError(msg, status)) {
+    // Only skip this model for the specific incompatible workload (never poison all other workloads globally)
+    const cooldownMs = 3 * 60 * 1000;
+    if (workload) {
+      workloadModelCooldownUntil.set(`${workload}::${model}`, now + cooldownMs);
+    } else {
+      keyModelCooldowns.set(ck, { until: now + 60 * 1000, kind: 'transient' });
+    }
     return cooldownMs;
   }
 
-  // Transient 503/500/network: if the same model fails twice across keys within 45s, pause the model globally for 45s so other models run immediately
+  // Transient 503/500/network: if the same model fails twice across keys within 45s, pause the model globally for 35s so other models run immediately
   const prevModelHit = modelTransientHits.get(model);
   const modelHitCount = prevModelHit && now - prevModelHit.lastHitAt < 45 * 1000 ? prevModelHit.count + 1 : 1;
   modelTransientHits.set(model, { count: modelHitCount, lastHitAt: now });
   if (modelHitCount >= 2) {
-    modelGlobalCooldownUntil.set(model, now + 45 * 1000);
+    modelGlobalCooldownUntil.set(model, { until: now + 35 * 1000, kind: 'transient' });
   }
 
   const cooldownMs = 25 * 1000;
@@ -710,17 +794,38 @@ function markKeyModelCooldown(apiKey: string, model: string, msg: string): numbe
   return cooldownMs;
 }
 
-function clearKeyModelCooldownState(apiKey: string, model: string): void {
+function clearKeyModelCooldownState(apiKey: string, model: string, workload?: GeminiWorkload): void {
   const sig = getKeySig(apiKey);
   const ck = `${sig}::${model}`;
   keyModelCooldowns.delete(ck);
   keyModelQuotaHits.delete(ck);
+  if (workload) {
+    workloadModelCooldownUntil.delete(`${workload}::${model}`);
+  }
+}
+
+async function runWithAttemptTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`DEADLINE_EXCEEDED: Gemini call timed out after ${Math.round(timeoutMs / 1000)}s`);
+          (err as Error & { status?: number }).status = 504;
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 async function executeWithGeminiKeyFailover<T>(
   models: readonly string[],
   task: (ai: GoogleGenAI, model: string) => Promise<T>,
-  options?: { apiVersion?: string; workload?: GeminiWorkload; rotatePerCall?: boolean }
+  options?: { apiVersion?: string; workload?: GeminiWorkload; rotatePerCall?: boolean; timeoutMs?: number }
 ): Promise<T> {
   const entries = syncKeyPoolState();
   if (entries.length === 0) {
@@ -783,28 +888,50 @@ async function executeWithGeminiKeyFailover<T>(
 
   let lastError: unknown;
   let lastFailoverWasDailyOnly = true;
+  const isHeavyWorkload =
+    options?.workload === 'lyrics-audio' ||
+    options?.workload === 'lyrics-search' ||
+    options?.workload === 'dance-choreo' ||
+    options?.workload === 'tts';
+  const attemptTimeoutMs = options?.timeoutMs ?? (isHeavyWorkload ? 45_000 : 28_000);
 
   for (const { entry, apiKey, model } of pairs) {
-    if (!isKeyModelAvailable(apiKey, model, Date.now())) {
+    if (!isKeyModelAvailable(apiKey, model, Date.now(), options?.workload)) {
       continue;
     }
     const ai = createAiClientForKey(apiKey, options?.apiVersion);
     try {
-      const result = await task(ai, model);
-      clearKeyModelCooldownState(apiKey, model);
+      const result = await runWithAttemptTimeout(task(ai, model), attemptTimeoutMs);
+      clearKeyModelCooldownState(apiKey, model, options?.workload);
       modelGlobalCooldownUntil.delete(model);
       modelTransientHits.delete(model);
       return result;
     } catch (err) {
       lastError = err;
+      const errStatus = extractErrorStatus(err);
       const msg = formatErrorMessageWithStatus(err);
-      if (isKeyFailoverError(msg)) {
-        if (!isDailyQuotaError(msg) && !isKeyAuthFailure(msg)) {
+      if (isKeyFailoverError(msg, errStatus)) {
+        if (!isDailyQuotaError(msg, errStatus) && !isKeyAuthFailure(msg, errStatus)) {
           lastFailoverWasDailyOnly = false;
         }
-        const cooldownMs = markKeyModelCooldown(apiKey, model, msg);
+        const reason = summarizeFailoverReason(msg, errStatus);
+        const cooldownMs = markKeyModelCooldown(apiKey, model, msg, options?.workload, errStatus);
+        const cooldownSec = Math.round(cooldownMs / 1000);
+        const detail = reason !== '429_rate' ? sanitizeErrorDetail(msg, 120) : undefined;
+        lastFailoverEvents.unshift({
+          at: new Date().toISOString(),
+          workload: options?.workload ?? 'default',
+          keyEnv: entry.envName,
+          model,
+          reason,
+          cooldownSec,
+          ...(detail ? { detail } : {}),
+        });
+        if (lastFailoverEvents.length > 20) {
+          lastFailoverEvents.length = 20;
+        }
         console.warn(
-          `Gemini key #${entry.index + 1}/${entries.length} (${entry.envName}) failover on ${model} (${summarizeFailoverReason(msg)}), cooldown ${Math.round(cooldownMs / 1000)}s.`
+          `Gemini key #${entry.index + 1}/${entries.length} (${entry.envName}) failover on ${model} (${reason}), cooldown ${cooldownSec}s.${detail ? ` [${detail}]` : ''}`
         );
         continue;
       }
@@ -853,9 +980,10 @@ function parseRetryDelaySeconds(msg: string): number {
   return 0;
 }
 
-function isQuotaExhaustedError(msg: string): boolean {
+function isQuotaExhaustedError(msg: string, status?: number): boolean {
   const lower = msg.toLowerCase();
   return (
+    status === 429 ||
     lower.includes('resource_exhausted') ||
     lower.includes('generaterequestsperday') ||
     lower.includes('generaterequestsperminute') ||
@@ -864,12 +992,12 @@ function isQuotaExhaustedError(msg: string): boolean {
     lower.includes('too many requests') ||
     lower.includes('quota') ||
     lower.includes('limit: 0') ||
-    msg.includes('429')
+    /\b429\b/.test(msg)
   );
 }
 
-function isDailyQuotaError(msg: string): boolean {
-  if (!isQuotaExhaustedError(msg)) return false;
+function isDailyQuotaError(msg: string, status?: number): boolean {
+  if (!isQuotaExhaustedError(msg, status)) return false;
   const lower = msg.toLowerCase();
   if (lower.includes('limit: 0')) return false; // handled separately as model-specific zero limit
   return (
@@ -2403,14 +2531,29 @@ async function startServer() {
         const { stdout } = await execFile(
           'ffprobe',
           ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', inputPath],
-          { timeout: 8000 }
+          { timeout: 10000 }
         );
         const probed = Number(stdout.trim());
         if (Number.isFinite(probed) && probed > 5) {
           actualDurationSec = probed;
         }
       } catch {
-        // Fallback to ffmpeg stderr duration or caller duration
+        // Fallback to ffmpeg stderr duration probe
+        try {
+          await execFile('ffmpeg', ['-hide_banner', '-i', inputPath], { timeout: 8000 });
+        } catch (probeErr) {
+          const stderrText =
+            probeErr && typeof probeErr === 'object' && 'stderr' in probeErr
+              ? String((probeErr as { stderr?: unknown }).stderr ?? '')
+              : '';
+          const m = stderrText.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+          if (m) {
+            const parsedDur = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+            if (Number.isFinite(parsedDur) && parsedDur > 5) {
+              actualDurationSec = parsedDur;
+            }
+          }
+        }
       }
 
       const CHUNK_WINDOW = 45;
@@ -2440,13 +2583,22 @@ async function startServer() {
         }
       }
 
-      const chunks = await Promise.all(
-        specs.map(async (spec): Promise<AudioChunk> => {
-          const outPath = path.join(tmpDir, `chunk_${spec.index}.mp3`);
+      // Run sequentially with -threads 1 so low-RAM containers (e.g. 512MB Render) never OOM or timeout
+      const chunks: AudioChunk[] = [];
+      for (const spec of specs) {
+        const outPath = path.join(tmpDir, `chunk_${spec.index}.mp3`);
+        let encodedOk = false;
+        try {
           await execFile(
             'ffmpeg',
             [
+              '-nostdin',
+              '-hide_banner',
+              '-loglevel',
+              'error',
               '-y',
+              '-threads',
+              '1',
               '-ss',
               String(spec.startSec),
               '-t',
@@ -2464,16 +2616,63 @@ async function startServer() {
               'mp3',
               outPath,
             ],
-            { timeout: 15000 }
+            { timeout: 25000 }
           );
+          encodedOk = fs.existsSync(outPath) && fs.statSync(outPath).size > 512;
+        } catch {
+          // Retry once with accurate post-input seek in case stream seek headers caused fast-seek failure
+          try {
+            await execFile(
+              'ffmpeg',
+              [
+                '-nostdin',
+                '-hide_banner',
+                '-loglevel',
+                'error',
+                '-y',
+                '-threads',
+                '1',
+                '-i',
+                inputPath,
+                '-ss',
+                String(spec.startSec),
+                '-t',
+                String(spec.durationSec),
+                '-vn',
+                '-ar',
+                '16000',
+                '-ac',
+                '1',
+                '-b:a',
+                '48k',
+                '-f',
+                'mp3',
+                outPath,
+              ],
+              { timeout: 30000 }
+            );
+            encodedOk = fs.existsSync(outPath) && fs.statSync(outPath).size > 512;
+          } catch (chunkErr) {
+            console.warn(
+              `ffmpeg audio chunk ${spec.index} (${spec.startSec}s) skipped:`,
+              chunkErr instanceof Error ? chunkErr.message.slice(0, 120) : chunkErr
+            );
+          }
+        }
+
+        if (encodedOk) {
           const buf = fs.readFileSync(outPath);
-          return {
+          chunks.push({
             ...spec,
             base64: buf.toString('base64'),
             mimeType: 'audio/mpeg',
-          };
-        })
-      );
+          });
+        }
+      }
+
+      if (chunks.length === 0) {
+        return null;
+      }
 
       return { actualDurationSec, chunks };
     } catch (err) {
@@ -2601,10 +2800,18 @@ async function startServer() {
         }
       };
 
-      // Run chunks with small concurrency (2 at a time) rotating across keys for speed + quota friendliness
-      for (let i = 0; i < sliced.chunks.length; i += 2) {
-        const batch = sliced.chunks.slice(i, i + 2);
-        await Promise.all(batch.map((c) => processChunk(c).catch(() => undefined)));
+      // Process chunks sequentially (1 at a time) and stop immediately on 429 exhaustion so we never hammer cooling keys
+      let hitQuotaDuringChunks = false;
+      for (const c of sliced.chunks) {
+        try {
+          await processChunk(c);
+        } catch (chunkErr) {
+          const cMsg = formatErrorMessageWithStatus(chunkErr);
+          if (isQuotaExhaustedError(cMsg, extractErrorStatus(chunkErr))) {
+            hitQuotaDuringChunks = true;
+            break;
+          }
+        }
       }
 
       // Select strictly monotonic timestamps for indices 0..N-1
@@ -2661,9 +2868,14 @@ async function startServer() {
         }
         return finalized;
       }
+
+      if (hitQuotaDuringChunks) {
+        return distributeLyricsTimeline(cleanLines, durationSec);
+      }
     }
 
-    // Fallback: single-pass alignment over full audio if ffmpeg was unavailable
+    // Fallback: only send single-pass full audio if ffmpeg was unavailable AND file is small (<= 2.5MB) so we never trigger TPM 429 storms
+    if (audioAsset.buffer.length <= 2.5 * 1024 * 1024) {
     try {
       const audioBase64 = audioAsset.buffer.toString('base64');
       const fullPrompt = [
@@ -2742,6 +2954,7 @@ async function startServer() {
       }
     } catch {
       // Fallback to proportional distribution below
+    }
     }
 
     return distributeLyricsTimeline(cleanLines, durationSec);
@@ -2841,22 +3054,19 @@ async function startServer() {
       let successfulChunks = 0;
       let chunkFailureError: unknown = null;
 
-      for (let i = 0; i < sliced.chunks.length; i += 2) {
-        const batch = sliced.chunks.slice(i, i + 2);
-        const settled = await Promise.all(
-          batch.map((c) =>
-            transcribeChunk(c)
-              .then((res) => {
-                successfulChunks++;
-                return res;
-              })
-              .catch((err) => {
-                chunkFailureError = err;
-                return { chunk: c, lines: [], hasVocals: false };
-              })
-          )
-        );
-        chunkResults.push(...settled);
+      for (const c of sliced.chunks) {
+        try {
+          const res = await transcribeChunk(c);
+          successfulChunks++;
+          chunkResults.push(res);
+        } catch (err) {
+          chunkFailureError = err;
+          chunkResults.push({ chunk: c, lines: [], hasVocals: false });
+          const cMsg = formatErrorMessageWithStatus(err);
+          if (isQuotaExhaustedError(cMsg, extractErrorStatus(err))) {
+            break;
+          }
+        }
       }
 
       if (successfulChunks === 0 && chunkFailureError) {
@@ -2976,11 +3186,13 @@ async function startServer() {
         const converted = await executeWithGeminiKeyFailover(
           GEMINI_STORY_MODELS,
           async (client, model) => {
+            const thinkingConfig = getThinkingConfigForModel(model, true);
             const res = await generateWithTransientRetry(() =>
               client.models.generateContent({
                 model,
                 contents: prompt,
                 config: {
+                  ...(thinkingConfig ? { thinkingConfig } : {}),
                   responseMimeType: 'application/json',
                   responseSchema: {
                     type: Type.OBJECT,
@@ -3211,7 +3423,15 @@ async function startServer() {
       }
 
       // Stage 1C: Chunked real audio transcription (zero cumulative drift) when no reference lyrics matched
-      if (audioAsset) {
+      if (
+        audioAsset &&
+        (!lastError ||
+          !isQuotaExhaustedError(formatErrorMessageWithStatus(lastError), extractErrorStatus(lastError)) ||
+          getAvailableKeyModelPairs(GEMINI_STORY_MODELS, Date.now(), {
+            workload: 'lyrics-audio',
+            rotatePerCall: false,
+          }).length > 0)
+      ) {
         try {
           const chunkedResult = await transcribeAudioChunksWithTimestamps(
             audioAsset,
@@ -4428,10 +4648,29 @@ async function startServer() {
 
   app.get('/api/voice-chat/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const now = Date.now();
     const entries = syncKeyPoolState();
     const geminiKeys = entries.map((e) => e.apiKey);
     const geminiKeyNames = getGeminiKeyEnvNames();
-    const storyAvailability = getSoonestCooldownSummary(GEMINI_STORY_MODELS, Date.now());
+    const storyAvailability = getSoonestCooldownSummary(GEMINI_STORY_MODELS, now);
+    const geminiModelStates = GEMINI_STORY_MODELS.map((model) => {
+      let availableKeys = 0;
+      const cooledKinds = new Set<string>();
+      for (const entry of entries) {
+        const rec = getKeyModelCooldownRecord(entry.apiKey, model, now);
+        if (!rec) {
+          availableKeys++;
+        } else {
+          cooledKinds.add(rec.kind);
+        }
+      }
+      return {
+        model,
+        availableKeys,
+        totalKeys: entries.length,
+        cooledKinds: Array.from(cooledKinds),
+      };
+    });
     const defaultGeminiVoiceRaw = getEnvSecretFirst([
       'GEMINI_VOICE_ID',
       'GEMINI_TTS_VOICE_ID',
@@ -4453,6 +4692,8 @@ async function startServer() {
       geminiKeyNames,
       geminiKeyPoolFingerprint: getGeminiKeyPoolFingerprint(entries),
       geminiAvailablePairs: storyAvailability.availableCount,
+      geminiModelStates,
+      geminiRecentFailovers: lastFailoverEvents.slice(0, 8),
       defaultGeminiVoiceConfigured: defaultGeminiVoiceValid,
       defaultGeminiVoicePreview: defaultGeminiVoiceValid
         ? formatVoiceIdPreview(defaultGeminiVoiceRaw)
