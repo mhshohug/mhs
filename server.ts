@@ -78,7 +78,28 @@ interface EnrichRequestBody {
   relationshipType?: RelationshipType;
 }
 
-const GEMINI_STORY_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+const GEMINI_STORY_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite-preview',
+] as const;
+
+function getThinkingConfigForModel(
+  model: string,
+  preferMinimal = false
+): { thinkingLevel: ThinkingLevel } | undefined {
+  if (/^gemini-4/i.test(model)) {
+    return { thinkingLevel: ThinkingLevel.LOW };
+  }
+  if (/^gemini-3/i.test(model)) {
+    return { thinkingLevel: preferMinimal ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW };
+  }
+  // Gemini 2.5 models do not accept thinkingLevel
+  return undefined;
+}
 const STORY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const STORY_CACHE_FILE = '/tmp/vtr_gemini_story_cache_v5.json';
 
@@ -108,6 +129,8 @@ interface KeyCooldownRecord {
 
 const keyModelCooldowns = new Map<string, KeyCooldownRecord>();
 const keyGlobalCooldownUntil = new Map<string, number>();
+const modelGlobalCooldownUntil = new Map<string, number>();
+const modelTransientHits = new Map<string, { count: number; lastHitAt: number }>();
 const keyModelQuotaHits = new Map<string, { count: number; lastHitAt: number }>();
 let lastKnownKeyPoolFingerprint = '';
 let lastAllCooledProbeAt = 0;
@@ -387,6 +410,8 @@ function syncKeyPoolState(): GeminiKeyEntry[] {
   if (lastKnownKeyPoolFingerprint && fp !== lastKnownKeyPoolFingerprint) {
     keyModelCooldowns.clear();
     keyGlobalCooldownUntil.clear();
+    modelGlobalCooldownUntil.clear();
+    modelTransientHits.clear();
     keyModelQuotaHits.clear();
     lastAllCooledProbeAt = 0;
     console.log(
@@ -437,6 +462,10 @@ function getKeyModelCooldownRecord(apiKey: string, model: string, now = Date.now
   if (globalUntil > now) {
     return { until: globalUntil, kind: 'auth' };
   }
+  const modelUntil = modelGlobalCooldownUntil.get(model) ?? 0;
+  if (modelUntil > now) {
+    return { until: modelUntil, kind: 'transient' };
+  }
   const rec = keyModelCooldowns.get(`${sig}::${model}`);
   if (rec && rec.until > now) {
     return rec;
@@ -461,9 +490,14 @@ function getAvailableKeyModelPairs(
     options?.workload,
     options?.rotatePerCall ?? true
   );
+  if (entries.length === 0 || models.length === 0) return [];
+
+  // Interleave across models AND keys so a failure/quota-limit on one model immediately shifts to the next model & key
   const pairs: Array<{ entry: GeminiKeyEntry; apiKey: string; model: string }> = [];
-  for (const model of models) {
-    for (const entry of entries) {
+  for (let round = 0; round < entries.length; round++) {
+    for (let mIdx = 0; mIdx < models.length; mIdx++) {
+      const model = models[mIdx];
+      const entry = entries[(round + mIdx) % entries.length];
       if (isKeyModelAvailable(entry.apiKey, model, now)) {
         pairs.push({ entry, apiKey: entry.apiKey, model });
       }
@@ -601,6 +635,19 @@ function isKeyFailoverError(msg: string): boolean {
   );
 }
 
+function summarizeFailoverReason(msg: string): string {
+  const lower = msg.toLowerCase();
+  if (isKeyAuthFailure(msg)) return 'auth';
+  if (lower.includes('limit: 0')) return 'model_limit_0';
+  if (isDailyQuotaError(msg)) return '429_daily';
+  if (isQuotaExhaustedError(msg)) return '429_rate';
+  if (lower.includes('not_found') || msg.includes('404')) return '404_not_found';
+  if (msg.includes('503') || lower.includes('unavailable') || lower.includes('overloaded')) return '503_unavailable';
+  if (msg.includes('500') || lower.includes('internal')) return '500_internal';
+  if (msg.includes('400')) return '400_unsupported';
+  return 'transient';
+}
+
 function markKeyModelCooldown(apiKey: string, model: string, msg: string): number {
   const sig = getKeySig(apiKey);
   const ck = `${sig}::${model}`;
@@ -616,20 +663,17 @@ function markKeyModelCooldown(apiKey: string, model: string, msg: string): numbe
   if (isQuotaExhaustedError(msg)) {
     const parsedDelay = parseRetryDelaySeconds(msg);
     if (lower.includes('limit: 0')) {
-      // Model-specific zero free-tier quota on this key/project: skip only this (key, model)
       const cooldownMs = 20 * 60 * 1000;
       keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'model_zero' });
       return cooldownMs;
     }
 
     if (isDailyQuotaError(msg)) {
-      // True daily quota (explicit PerDay / GenerateRequestsPerDay / >= 30m retryDelay)
       const cooldownMs = Math.min(Math.max(parsedDelay * 1000, 15 * 60 * 1000), 2 * 60 * 60 * 1000);
       keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'daily' });
       return cooldownMs;
     }
 
-    // Short-lived RPM / TPM / burst quota: recover right after the 1-minute window resets!
     const prev = keyModelQuotaHits.get(ck);
     const count = prev && now - prev.lastHitAt < 3 * 60 * 1000 ? prev.count + 1 : 1;
     keyModelQuotaHits.set(ck, { count, lastHitAt: now });
@@ -642,10 +686,26 @@ function markKeyModelCooldown(apiKey: string, model: string, msg: string): numbe
   if (lower.includes('not_found') || msg.includes('404')) {
     const cooldownMs = 15 * 60 * 1000;
     keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
+    modelGlobalCooldownUntil.set(model, now + cooldownMs);
     return cooldownMs;
   }
 
-  const cooldownMs = 20 * 1000;
+  if (msg.includes('400')) {
+    const cooldownMs = 10 * 60 * 1000;
+    keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'not_found' });
+    modelGlobalCooldownUntil.set(model, now + cooldownMs);
+    return cooldownMs;
+  }
+
+  // Transient 503/500/network: if the same model fails twice across keys within 45s, pause the model globally for 45s so other models run immediately
+  const prevModelHit = modelTransientHits.get(model);
+  const modelHitCount = prevModelHit && now - prevModelHit.lastHitAt < 45 * 1000 ? prevModelHit.count + 1 : 1;
+  modelTransientHits.set(model, { count: modelHitCount, lastHitAt: now });
+  if (modelHitCount >= 2) {
+    modelGlobalCooldownUntil.set(model, now + 45 * 1000);
+  }
+
+  const cooldownMs = 25 * 1000;
   keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'transient' });
   return cooldownMs;
 }
@@ -725,10 +785,15 @@ async function executeWithGeminiKeyFailover<T>(
   let lastFailoverWasDailyOnly = true;
 
   for (const { entry, apiKey, model } of pairs) {
+    if (!isKeyModelAvailable(apiKey, model, Date.now())) {
+      continue;
+    }
     const ai = createAiClientForKey(apiKey, options?.apiVersion);
     try {
       const result = await task(ai, model);
       clearKeyModelCooldownState(apiKey, model);
+      modelGlobalCooldownUntil.delete(model);
+      modelTransientHits.delete(model);
       return result;
     } catch (err) {
       lastError = err;
@@ -739,7 +804,7 @@ async function executeWithGeminiKeyFailover<T>(
         }
         const cooldownMs = markKeyModelCooldown(apiKey, model, msg);
         console.warn(
-          `Gemini key #${entry.index + 1}/${entries.length} (${entry.envName}) failover on ${model}, cooldown ${Math.round(cooldownMs / 1000)}s.`
+          `Gemini key #${entry.index + 1}/${entries.length} (${entry.envName}) failover on ${model} (${summarizeFailoverReason(msg)}), cooldown ${Math.round(cooldownMs / 1000)}s.`
         );
         continue;
       }
@@ -817,32 +882,9 @@ function isDailyQuotaError(msg: string): boolean {
   );
 }
 
-async function generateWithTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      const msg = formatErrorMessageWithStatus(err);
-      if (isQuotaExhaustedError(msg) || isKeyAuthFailure(msg)) {
-        // Never retry quota exhaustion or key auth failures on the same key; immediately swap keys
-        throw err;
-      }
-      const lower = msg.toLowerCase();
-      const isTransient =
-        msg.includes('503') ||
-        msg.includes('500') ||
-        lower.includes('unavailable') ||
-        lower.includes('etimedout') ||
-        lower.includes('econnreset');
-      if (!isTransient || attempt === maxAttempts - 1) {
-        throw err;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 600 * Math.pow(2, attempt)));
-    }
-  }
-  throw lastErr;
+async function generateWithTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
+  // Single fast pass: executeWithGeminiKeyFailover immediately shifts to the next model & key on any failure
+  return fn();
 }
 
 function buildServerWeatherCacheKey(
@@ -1087,15 +1129,14 @@ async function startServer() {
       return executeWithGeminiKeyFailover(
         GEMINI_STORY_MODELS,
         async (client, model) => {
-        const thinkingLevel =
-          model === 'gemini-3.1-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+        const thinkingConfig = getThinkingConfigForModel(model, true);
         const response = await generateWithTransientRetry(() =>
           client.models.generateContent({
             model,
             contents: prompt,
             config: {
               systemInstruction,
-              thinkingConfig: { thinkingLevel },
+              ...(thinkingConfig ? { thinkingConfig } : {}),
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -2490,7 +2531,8 @@ async function startServer() {
         const parsed = await executeWithGeminiKeyFailover(
           GEMINI_STORY_MODELS,
           async (client, model) => {
-            const response = await generateWithTransientRetry(() =>
+              const thinkingConfig = getThinkingConfigForModel(model, false);
+              const response = await generateWithTransientRetry(() =>
               client.models.generateContent({
                 model,
                 contents: {
@@ -2505,7 +2547,7 @@ async function startServer() {
                   ],
                 },
                 config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  ...(thinkingConfig ? { thinkingConfig } : {}),
                   responseMimeType: 'application/json',
                   responseSchema: {
                     type: Type.OBJECT,
@@ -2634,6 +2676,7 @@ async function startServer() {
       const parsed = await executeWithGeminiKeyFailover(
         GEMINI_STORY_MODELS,
         async (client, model) => {
+          const thinkingConfig = getThinkingConfigForModel(model, false);
           const response = await generateWithTransientRetry(() =>
             client.models.generateContent({
               model,
@@ -2644,7 +2687,7 @@ async function startServer() {
                 ],
               },
               config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                ...(thinkingConfig ? { thinkingConfig } : {}),
                 responseMimeType: 'application/json',
                 responseSchema: {
                   type: Type.OBJECT,
@@ -2734,6 +2777,7 @@ async function startServer() {
         const parsed = await executeWithGeminiKeyFailover(
           GEMINI_STORY_MODELS,
           async (client, model) => {
+            const thinkingConfig = getThinkingConfigForModel(model, false);
             const response = await generateWithTransientRetry(() =>
               client.models.generateContent({
                 model,
@@ -2744,7 +2788,7 @@ async function startServer() {
                   ],
                 },
                 config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  ...(thinkingConfig ? { thinkingConfig } : {}),
                   responseMimeType: 'application/json',
                   responseSchema: {
                     type: Type.OBJECT,
@@ -3397,7 +3441,14 @@ async function startServer() {
     return out;
   }
 
-  const GEMINI_VOICE_CHAT_MODELS = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
+  const GEMINI_VOICE_CHAT_MODELS = [
+    'gemini-3.1-flash-lite',
+    'gemini-4-hydrogen',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
+    'gemini-3.1-flash-lite-preview',
+    'gemini-3-flash-preview',
+  ] as const;
   const ttsAutoSkipUntil = new Map<'elevenlabs' | 'noiz' | 'gemini-tts', number>();
 
   function buildVoiceChatSystemInstruction(
@@ -3473,8 +3524,7 @@ async function startServer() {
           .join('\n\n');
 
     return executeWithGeminiKeyFailover(GEMINI_VOICE_CHAT_MODELS, async (client, model) => {
-      const thinkingLevel =
-        model === 'gemini-3.1-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+      const thinkingConfig = getThinkingConfigForModel(model, true);
 
       if (!params.audioBuffer) {
         const response = await generateWithTransientRetry(() =>
@@ -3483,7 +3533,7 @@ async function startServer() {
             contents: promptText,
             config: {
               systemInstruction,
-              thinkingConfig: { thinkingLevel },
+              ...(thinkingConfig ? { thinkingConfig } : {}),
             },
           })
         );
@@ -3520,7 +3570,7 @@ async function startServer() {
           contents,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -4238,12 +4288,13 @@ async function startServer() {
           }
           parts.push({ text: promptText });
 
+          const thinkingConfig = getThinkingConfigForModel(model, false);
           const response = await generateWithTransientRetry(() =>
             client.models.generateContent({
               model,
               contents: { parts },
               config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                ...(thinkingConfig ? { thinkingConfig } : {}),
                 responseMimeType: 'application/json',
                 responseSchema: {
                   type: Type.OBJECT,
@@ -4513,14 +4564,13 @@ async function startServer() {
       const fullReply = await executeWithGeminiKeyFailover(
         GEMINI_VOICE_CHAT_MODELS,
         async (client, model) => {
-          const thinkingLevel =
-            model === 'gemini-3.1-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+          const thinkingConfig = getThinkingConfigForModel(model, true);
           const stream = await client.models.generateContentStream({
             model,
             contents: promptText,
             config: {
               systemInstruction,
-              thinkingConfig: { thinkingLevel },
+              ...(thinkingConfig ? { thinkingConfig } : {}),
             },
           });
 
@@ -5121,14 +5171,19 @@ async function startServer() {
         : 'gemini-3.8-flash-lite-tts';
       const orderedModels =
         primaryGeminiModel === 'gemini-3.8-flash-tts'
-          ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
-          : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+          ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts']
+          : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
       const safeVoiceName = FLEX_VOICE_ID_REGEX.test(geminiVoiceId) ? geminiVoiceId : 'Puck';
 
       try {
         const wavBuffer = await executeWithGeminiKeyFailover(
           orderedModels,
           async (client, model) => {
+            const supportsSpeechMetadata = model.startsWith('gemini-3.8');
+            const ttsStyle =
+              primaryGeminiModel === 'gemini-3.8-flash-tts'
+                ? 'Deeply affectionate, soft, emotionally expressive Bengali loved-one speaking intimately with gentle warmth'
+                : 'Deeply affectionate, soft, patient, tender Bengali loved-one speaking intimately with gentle warmth and devotion';
             const response = await generateWithTransientRetry(() =>
               client.models.generateContent({
                 model,
@@ -5136,15 +5191,12 @@ async function startServer() {
                   {
                     role: 'user',
                     parts: [
-                      {
-                        text,
-                        speechMetadata: {
-                          style:
-                            primaryGeminiModel === 'gemini-3.8-flash-tts'
-                              ? 'Deeply affectionate, soft, emotionally expressive Bengali loved-one speaking intimately with gentle warmth'
-                              : 'Deeply affectionate, soft, patient, tender Bengali loved-one speaking intimately with gentle warmth and devotion',
-                        },
-                      },
+                      supportsSpeechMetadata
+                        ? {
+                            text,
+                            speechMetadata: { style: ttsStyle },
+                          }
+                        : { text },
                     ],
                   },
                 ],
@@ -5330,12 +5382,13 @@ async function startServer() {
     };
 
     try {
-      let pairs = getAvailableKeyModelPairs(['gemini-3.5-transcribe-live'], Date.now(), {
+      const liveModels = ['gemini-3.5-transcribe-live', 'gemini-3.8-live'] as const;
+      let pairs = getAvailableKeyModelPairs(liveModels, Date.now(), {
         workload: 'live-transcribe',
         rotatePerCall: true,
       });
       if (pairs.length === 0) {
-        pairs = getRecoveryProbePairs(['gemini-3.5-transcribe-live'], Date.now(), {
+        pairs = getRecoveryProbePairs(liveModels, Date.now(), {
           workload: 'live-transcribe',
         });
       }
