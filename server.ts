@@ -79,10 +79,13 @@ interface EnrichRequestBody {
 }
 
 const GEMINI_STORY_MODELS = [
-  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
   'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview',
+  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite-preview',
+  'gemini-3.8-flash',
+  'gemini-3-flash-preview',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
 ] as const;
@@ -92,6 +95,9 @@ function getThinkingConfigForModel(
   preferMinimal = false
 ): { thinkingLevel?: ThinkingLevel; thinkingBudget?: number } | undefined {
   if (/^gemini-4/i.test(model)) {
+    return { thinkingLevel: ThinkingLevel.LOW };
+  }
+  if (/^gemini-3\.(?:5|6|7|8)-flash$/i.test(model)) {
     return { thinkingLevel: ThinkingLevel.LOW };
   }
   if (/^gemini-3/i.test(model)) {
@@ -133,6 +139,7 @@ const keyModelCooldowns = new Map<string, KeyCooldownRecord>();
 const keyGlobalCooldownUntil = new Map<string, number>();
 const modelGlobalCooldownUntil = new Map<string, { until: number; kind: 'not_found' | 'transient' }>();
 const workloadModelCooldownUntil = new Map<string, number>();
+const workloadDisabledUntil = new Map<string, number>();
 const modelTransientHits = new Map<string, { count: number; lastHitAt: number }>();
 const keyModelQuotaHits = new Map<string, { count: number; lastHitAt: number }>();
 interface FailoverEventLog {
@@ -433,6 +440,7 @@ function syncKeyPoolState(): GeminiKeyEntry[] {
     keyGlobalCooldownUntil.clear();
     modelGlobalCooldownUntil.clear();
     workloadModelCooldownUntil.clear();
+    workloadDisabledUntil.clear();
     modelTransientHits.clear();
     keyModelQuotaHits.clear();
     lastFailoverEvents.length = 0;
@@ -608,10 +616,10 @@ function getRecoveryProbePairs(
   const candidates: Array<{ entry: GeminiKeyEntry; apiKey: string; model: string; until: number }> = [];
   for (const model of models) {
     for (const entry of entries) {
-      const rec = getKeyModelCooldownRecord(entry.apiKey, model, now);
+      const rec = getKeyModelCooldownRecord(entry.apiKey, model, now, options?.workload);
       if (!rec) {
         candidates.push({ entry, apiKey: entry.apiKey, model, until: now });
-      } else if (rec.kind !== 'auth' && rec.kind !== 'not_found') {
+      } else if (rec.kind !== 'auth' && rec.kind !== 'not_found' && rec.kind !== 'model_zero') {
         candidates.push({ entry, apiKey: entry.apiKey, model, until: rec.until });
       }
     }
@@ -732,7 +740,8 @@ function markKeyModelCooldown(
   model: string,
   msg: string,
   workload?: GeminiWorkload,
-  status?: number
+  status?: number,
+  options?: { isolate429ToWorkload?: boolean }
 ): number {
   const sig = getKeySig(apiKey);
   const ck = `${sig}::${model}`;
@@ -746,6 +755,13 @@ function markKeyModelCooldown(
   }
 
   if (isQuotaExhaustedError(msg, status)) {
+    // Isolate tool-specific quota limits (e.g. googleSearch grounding on free tier) so they NEVER poison all 7 keys globally
+    if (options?.isolate429ToWorkload && workload) {
+      const cooldownMs = 30 * 60 * 1000;
+      workloadModelCooldownUntil.set(`${workload}::${model}`, now + cooldownMs);
+      return cooldownMs;
+    }
+
     const parsedDelay = parseRetryDelaySeconds(msg);
     if (lower.includes('limit: 0')) {
       const cooldownMs = 20 * 60 * 1000;
@@ -754,7 +770,8 @@ function markKeyModelCooldown(
     }
 
     if (isDailyQuotaError(msg, status)) {
-      const cooldownMs = Math.min(Math.max(parsedDelay * 1000, 15 * 60 * 1000), 2 * 60 * 60 * 1000);
+      // Cap daily cooldown at 20m so automatic recovery resumes promptly after quota resets
+      const cooldownMs = Math.min(Math.max(parsedDelay * 1000, 10 * 60 * 1000), 20 * 60 * 1000);
       keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'daily' });
       return cooldownMs;
     }
@@ -762,8 +779,8 @@ function markKeyModelCooldown(
     const prev = keyModelQuotaHits.get(ck);
     const count = prev && now - prev.lastHitAt < 3 * 60 * 1000 ? prev.count + 1 : 1;
     keyModelQuotaHits.set(ck, { count, lastHitAt: now });
-    const baseMs = parsedDelay > 0 ? (parsedDelay + 2) * 1000 : count >= 2 ? 65 * 1000 : 35 * 1000;
-    const cooldownMs = Math.min(Math.max(baseMs, 25 * 1000), 120 * 1000);
+    const baseMs = parsedDelay > 0 ? (parsedDelay + 2) * 1000 : count >= 2 ? 55 * 1000 : 30 * 1000;
+    const cooldownMs = Math.min(Math.max(baseMs, 20 * 1000), 90 * 1000);
     keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'rpm' });
     return cooldownMs;
   }
@@ -792,15 +809,16 @@ function markKeyModelCooldown(
     return cooldownMs;
   }
 
-  // Transient 503/500/network: if the same model fails twice across keys within 45s, pause the model globally for 35s so other models run immediately
+  // Transient 503/504/500/network: use a 120s window so even timeouts (20s-45s) trigger global model skip after 2 hits
   const prevModelHit = modelTransientHits.get(model);
-  const modelHitCount = prevModelHit && now - prevModelHit.lastHitAt < 45 * 1000 ? prevModelHit.count + 1 : 1;
+  const modelHitCount = prevModelHit && now - prevModelHit.lastHitAt < 120 * 1000 ? prevModelHit.count + 1 : 1;
   modelTransientHits.set(model, { count: modelHitCount, lastHitAt: now });
+  const isTimeout = status === 504 || lower.includes('deadline_exceeded');
   if (modelHitCount >= 2) {
-    modelGlobalCooldownUntil.set(model, { until: now + 35 * 1000, kind: 'transient' });
+    modelGlobalCooldownUntil.set(model, { until: now + (isTimeout ? 90 * 1000 : 45 * 1000), kind: 'transient' });
   }
 
-  const cooldownMs = 25 * 1000;
+  const cooldownMs = isTimeout ? 45 * 1000 : 25 * 1000;
   keyModelCooldowns.set(ck, { until: now + cooldownMs, kind: 'transient' });
   return cooldownMs;
 }
@@ -836,7 +854,15 @@ async function runWithAttemptTimeout<T>(promise: Promise<T>, timeoutMs: number):
 async function executeWithGeminiKeyFailover<T>(
   models: readonly string[],
   task: (ai: GoogleGenAI, model: string) => Promise<T>,
-  options?: { apiVersion?: string; workload?: GeminiWorkload; rotatePerCall?: boolean; timeoutMs?: number }
+  options?: {
+    apiVersion?: string;
+    workload?: GeminiWorkload;
+    rotatePerCall?: boolean;
+    timeoutMs?: number;
+    maxAttempts?: number;
+    totalBudgetMs?: number;
+    isolate429ToWorkload?: boolean;
+  }
 ): Promise<T> {
   const entries = syncKeyPoolState();
   if (entries.length === 0) {
@@ -862,8 +888,8 @@ async function executeWithGeminiKeyFailover<T>(
       });
     }
 
-    // If all keys are in cooldown but at least 15s elapsed since our last probe, try soonest-expiring keys once
-    if (pairs.length === 0 && now - lastAllCooledProbeAt >= 15_000) {
+    // If all keys are in cooldown and at least 5s elapsed since last probe, try soonest-expiring keys once
+    if (pairs.length === 0 && !options?.isolate429ToWorkload && now - lastAllCooledProbeAt >= 5_000) {
       lastAllCooledProbeAt = now;
       const probeCandidates = getRecoveryProbePairs(models, now, { workload: options?.workload });
       // Pick up to entries.length soonest pairs across distinct keys
@@ -899,19 +925,28 @@ async function executeWithGeminiKeyFailover<T>(
 
   let lastError: unknown;
   let lastFailoverWasDailyOnly = true;
-  const isHeavyWorkload =
+  let sawAnyQuota = false;
+  let sawAnyTransient = false;
+  let attemptCount = 0;
+  const failoverStartedAt = Date.now();
+  const isAudioHeavyWorkload =
     options?.workload === 'lyrics-audio' ||
-    options?.workload === 'lyrics-search' ||
-    options?.workload === 'dance-choreo' ||
-    options?.workload === 'tts';
+    options?.workload === 'dance-choreo';
   const attemptTimeoutMs =
     options?.timeoutMs ??
-    (isHeavyWorkload ? 75_000 : options?.workload === 'voice-chat' ? 25_000 : 45_000);
+    (isAudioHeavyWorkload ? 45_000 : options?.workload === 'tts' || options?.workload === 'lyrics-search' ? 28_000 : 20_000);
+  const totalBudgetMs =
+    options?.totalBudgetMs ??
+    (isAudioHeavyWorkload ? 95_000 : 48_000);
+  const maxAttempts = options?.maxAttempts ?? pairs.length;
 
   for (const { entry, apiKey, model } of pairs) {
+    if (attemptCount >= maxAttempts) break;
+    if (attemptCount > 0 && Date.now() - failoverStartedAt >= totalBudgetMs) break;
     if (!isKeyModelAvailable(apiKey, model, Date.now(), options?.workload)) {
       continue;
     }
+    attemptCount++;
     const ai = createAiClientForKey(apiKey, options?.apiVersion);
     try {
       const result = await runWithAttemptTimeout(task(ai, model), attemptTimeoutMs);
@@ -924,11 +959,25 @@ async function executeWithGeminiKeyFailover<T>(
       const errStatus = extractErrorStatus(err);
       const msg = formatErrorMessageWithStatus(err);
       if (isKeyFailoverError(msg, errStatus)) {
-        if (!isDailyQuotaError(msg, errStatus) && !isKeyAuthFailure(msg, errStatus)) {
+        const isDaily = isDailyQuotaError(msg, errStatus);
+        const isQuota = isQuotaExhaustedError(msg, errStatus);
+        if (isQuota) {
+          sawAnyQuota = true;
+        } else {
+          sawAnyTransient = true;
+        }
+        if (!isDaily && !isKeyAuthFailure(msg, errStatus)) {
           lastFailoverWasDailyOnly = false;
         }
         const reason = summarizeFailoverReason(msg, errStatus);
-        const cooldownMs = markKeyModelCooldown(apiKey, model, msg, options?.workload, errStatus);
+        const cooldownMs = markKeyModelCooldown(
+          apiKey,
+          model,
+          msg,
+          options?.workload,
+          errStatus,
+          { isolate429ToWorkload: options?.isolate429ToWorkload }
+        );
         const cooldownSec = Math.round(cooldownMs / 1000);
         const detail = reason !== '429_rate' ? sanitizeErrorDetail(msg, 120) : undefined;
         lastFailoverEvents.unshift({
@@ -947,7 +996,7 @@ async function executeWithGeminiKeyFailover<T>(
           `Gemini key #${entry.index + 1}/${entries.length} (${entry.envName}) failover on ${model} (${reason}), cooldown ${cooldownSec}s.${detail ? ` [${detail}]` : ''}`
         );
         if (reason === '429_rate') {
-          await new Promise((resolve) => setTimeout(resolve, 180));
+          await new Promise((resolve) => setTimeout(resolve, 140));
         }
         continue;
       }
@@ -956,7 +1005,7 @@ async function executeWithGeminiKeyFailover<T>(
   }
 
   const finalMsg = formatErrorMessageWithStatus(lastError);
-  if (isQuotaExhaustedError(finalMsg)) {
+  if (isQuotaExhaustedError(finalMsg, extractErrorStatus(lastError)) || (sawAnyQuota && !sawAnyTransient)) {
     const summary = getSoonestCooldownSummary(models, Date.now());
     const err = new Error(finalMsg) as Error & {
       statusCode?: number;
@@ -964,12 +1013,16 @@ async function executeWithGeminiKeyFailover<T>(
       allDailyExhausted?: boolean;
     };
     err.statusCode = 429;
-    err.retryAfterSec = summary.retryAfterSec || Math.max(30, parseRetryDelaySeconds(finalMsg) || 45);
-    err.allDailyExhausted = lastFailoverWasDailyOnly && summary.allDailyOrAuth;
+    err.retryAfterSec = summary.retryAfterSec || Math.max(25, parseRetryDelaySeconds(finalMsg) || 35);
+    err.allDailyExhausted = lastFailoverWasDailyOnly && summary.allDailyOrAuth && !sawAnyTransient;
     throw err;
   }
 
-  throw lastError ?? new Error('All Gemini keys/models exhausted.');
+  if (sawAnyTransient && lastError instanceof Error) {
+    (lastError as Error & { statusCode?: number }).statusCode = 503;
+  }
+
+  throw lastError ?? new Error('Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।');
 }
 
 function parseRetryDelaySeconds(msg: string): number {
@@ -1016,13 +1069,15 @@ function isDailyQuotaError(msg: string, status?: number): boolean {
   if (!isQuotaExhaustedError(msg, status)) return false;
   const lower = msg.toLowerCase();
   if (lower.includes('limit: 0')) return false; // handled separately as model-specific zero limit
+  const retrySec = parseRetryDelaySeconds(msg);
+  if (retrySec > 0 && retrySec <= 120) return false; // explicit <=2m retryDelay is RPM/TPM, not daily
   return (
     lower.includes('perday') ||
     lower.includes('per_day') ||
     lower.includes('generaterequestsperday') ||
     lower.includes('requestsperday') ||
     /retry in\s*\d+(?:\.\d+)?\s*h/i.test(msg) ||
-    parseRetryDelaySeconds(msg) >= 1800
+    retrySec >= 1800
   );
 }
 
@@ -1100,11 +1155,17 @@ async function startServer() {
         const sharedData = await activePromise;
         res.json(sharedData);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const status = isQuotaExhaustedError(msg) ? 429 : 502;
+        const msg = formatErrorMessageWithStatus(err);
+        const explicit = err as Error & { statusCode?: number; allDailyExhausted?: boolean };
+        const isQuota = explicit.statusCode === 429 || (explicit.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+        const status = isQuota ? 429 : explicit.statusCode || 503;
         res.status(status).json({
-          error: status === 429 ? 'দৈনিক Gemini কোটা সাময়িকভাবে পূর্ণ হয়েছে।' : msg,
-          quotaExhausted: status === 429,
+          error: isQuota
+            ? explicit.allDailyExhausted
+              ? 'সবগুলো Gemini API Key-এর দৈনিক কোটা পূর্ণ হয়েছে।'
+              : 'সাময়িক রেট-লিমিট হয়েছে — ৩০ সেকেন্ড পর আবার চেষ্টা করুন।'
+            : 'Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।',
+          quotaExhausted: isQuota,
         });
       }
       return;
@@ -1365,16 +1426,19 @@ async function startServer() {
       const explicitStatus = (
         err as Error & { statusCode?: number; retryAfterSec?: number; allDailyExhausted?: boolean }
       );
-      if (isQuotaExhaustedError(msg) || explicitStatus.statusCode === 429) {
+      const isQuota =
+        explicitStatus.statusCode === 429 ||
+        (explicitStatus.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+      if (isQuota) {
         const retryAfterSec = Math.max(
           20,
-          Math.min(180, explicitStatus.retryAfterSec || parseRetryDelaySeconds(msg) || 45)
+          Math.min(180, explicitStatus.retryAfterSec || parseRetryDelaySeconds(msg) || 35)
         );
         res.setHeader('Retry-After', String(retryAfterSec));
         res.status(429).json({
           error: explicitStatus.allDailyExhausted
             ? 'সবগুলো Gemini API Key-এর দৈনিক কোটা পূর্ণ হয়েছে।'
-            : 'সবগুলো Gemini API Key সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।',
+            : 'সাময়িক রেট-লিমিট হয়েছে — কিছুক্ষণ পর আবার চেষ্টা করুন।',
           quotaExhausted: true,
           retryAfterSec,
           keyCount: getGeminiApiKeys().length,
@@ -1384,8 +1448,16 @@ async function startServer() {
       }
 
       console.warn('Gemini emotional-enrich failed:', msg.slice(0, 260));
-      const status = msg.includes('403') ? 403 : msg.includes('400') ? 400 : 502;
-      res.status(status).json({ error: msg });
+      const status =
+        explicitStatus.statusCode ||
+        (msg.includes('403') ? 403 : msg.includes('400') ? 400 : 503);
+      res.status(status).json({
+        error:
+          status === 503
+            ? 'Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।'
+            : msg,
+        quotaExhausted: false,
+      });
     } finally {
       inFlightStoryRequests.delete(cacheKey);
     }
@@ -3307,9 +3379,20 @@ async function startServer() {
         const shared = await pending;
         res.json(shared);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const status = isQuotaExhaustedError(msg) ? 429 : 502;
-        res.status(status).json({ error: msg, quotaExhausted: status === 429 });
+        const msg = formatErrorMessageWithStatus(err);
+        const explicit = err as Error & { statusCode?: number; allDailyExhausted?: boolean };
+        const isQuota =
+          explicit.statusCode === 429 ||
+          (explicit.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+        const status = isQuota ? 429 : explicit.statusCode || 503;
+        res.status(status).json({
+          error: isQuota
+            ? explicit.allDailyExhausted
+              ? 'সবগুলো Gemini API Key-এর দৈনিক কোটা পূর্ণ হয়েছে।'
+              : 'সাময়িক রেট-লিমিট হয়েছে — ৩০ সেকেন্ড পর আবার চেষ্টা করুন।'
+            : 'গানের লিরিক্স আনতে সাময়িক সমস্যা হয়েছে — কিছুক্ষণ পর আবার চেষ্টা করুন।',
+          quotaExhausted: isQuota,
+        });
       }
       return;
     }
@@ -3366,7 +3449,8 @@ async function startServer() {
       let searchSources: Array<{ title: string; uri: string }> | undefined;
 
       const genericTitle = /^(?:song|track|birthday|\d+)[\s_-]*\d*$/i.test(title);
-      if (!referencePlainLines && title.length >= 2 && !genericTitle) {
+      const searchDisabledUntil = workloadDisabledUntil.get('lyrics-search') ?? 0;
+      if (!referencePlainLines && title.length >= 2 && !genericTitle && searchDisabledUntil <= Date.now()) {
         const searchPrompt = [
           `Find the real accurate song lyrics using Google Search for the song: "${title}"${subtitle ? ` (artist/hint: "${subtitle}")` : ''}.`,
           'Return ONLY valid JSON with no markdown fences and no extra commentary in this exact structure:',
@@ -3411,7 +3495,13 @@ async function startServer() {
                 sources,
               };
             },
-            { workload: 'lyrics-search' }
+            {
+              workload: 'lyrics-search',
+              isolate429ToWorkload: true,
+              maxAttempts: 2,
+              timeoutMs: 18_000,
+              totalBudgetMs: 25_000,
+            }
           );
           if (searchLookup.rawLines.length >= 4) {
             referencePlainLines = searchLookup.rawLines;
@@ -3420,7 +3510,15 @@ async function startServer() {
             searchSources = searchLookup.sources;
           }
         } catch (err) {
-          lastError = err;
+          const sMsg = formatErrorMessageWithStatus(err);
+          const sStatus = extractErrorStatus(err) ?? (err as Error & { statusCode?: number }).statusCode;
+          if (isQuotaExhaustedError(sMsg, sStatus) || sStatus === 429) {
+            // Free-tier keys lack Google Search grounding quota; pause lyrics-search for 30m so real audio sync runs cleanly
+            workloadDisabledUntil.set('lyrics-search', Date.now() + 30 * 60 * 1000);
+          }
+          if (!audioAsset) {
+            lastError = err;
+          }
         }
       }
 
@@ -3451,15 +3549,7 @@ async function startServer() {
       }
 
       // Stage 1C: Chunked real audio transcription (zero cumulative drift) when no reference lyrics matched
-      if (
-        audioAsset &&
-        (!lastError ||
-          !isQuotaExhaustedError(formatErrorMessageWithStatus(lastError), extractErrorStatus(lastError)) ||
-          getAvailableKeyModelPairs(GEMINI_STORY_MODELS, Date.now(), {
-            workload: 'lyrics-audio',
-            rotatePerCall: false,
-          }).length > 0)
-      ) {
+      if (audioAsset) {
         try {
           const chunkedResult = await transcribeAudioChunksWithTimestamps(
             audioAsset,
@@ -3491,6 +3581,52 @@ async function startServer() {
             lyricsMemoryCache.set(cacheKey, { createdAt: Date.now(), data: result });
             saveLyricsDiskCache();
             return result;
+          }
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      // Stage 1D: Non-search plain lyrics recall ONLY when audioAsset wasn't accessible and LRCLIB/Search didn't find lines
+      if (!audioAsset && !referencePlainLines && title.length >= 2 && !genericTitle) {
+        const recallPrompt = [
+          `If you accurately know the real published lyrics of the song "${title}"${subtitle ? ` by "${subtitle}"` : ''}, return them cleanly.`,
+          'If you are unsure or it is an uncommon/private track, set "found": false and "lines": []. Never invent or guess fake lyrics.',
+          'Return JSON: {"found": true, "songTitle": "...", "artist": "...", "lines": ["line 1", ...]}',
+        ].join('\n');
+        try {
+          const recall = await executeWithGeminiKeyFailover(
+            GEMINI_STORY_MODELS,
+            async (client, model) => {
+              const thinkingConfig = getThinkingConfigForModel(model, true);
+              const response = await generateWithTransientRetry(() =>
+                client.models.generateContent({
+                  model,
+                  contents: recallPrompt,
+                  config: {
+                    ...(thinkingConfig ? { thinkingConfig } : {}),
+                    responseMimeType: 'application/json',
+                  },
+                })
+              );
+              const parsed = extractJsonObjectFromText(response.text ?? '');
+              const rawLines =
+                parsed?.found !== false && Array.isArray(parsed?.lines)
+                  ? parsed.lines.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+                  : [];
+              return {
+                rawLines,
+                songTitle: typeof parsed?.songTitle === 'string' ? parsed.songTitle : title,
+                artist: typeof parsed?.artist === 'string' ? parsed.artist : subtitle,
+              };
+            },
+            { workload: 'lyrics-translate', rotatePerCall: true }
+          );
+          lastError = undefined;
+          if (recall.rawLines.length >= 4) {
+            referencePlainLines = recall.rawLines;
+            searchSongTitle = recall.songTitle || searchSongTitle;
+            searchArtist = recall.artist || searchArtist;
           }
         } catch (err) {
           lastError = err;
@@ -3531,17 +3667,30 @@ async function startServer() {
       const data = await taskPromise;
       res.json(data);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (isQuotaExhaustedError(msg)) {
+      const msg = formatErrorMessageWithStatus(err);
+      const explicit = err as Error & { statusCode?: number; allDailyExhausted?: boolean };
+      const isQuota =
+        explicit.statusCode === 429 ||
+        (explicit.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+      if (isQuota) {
         res.status(429).json({
-          error: 'আজকের Gemini ফ্রি-টিয়ার কোটা পূর্ণ হয়েছে।',
+          error: explicit.allDailyExhausted
+            ? 'সবগুলো Gemini API Key-এর আজকের দৈনিক কোটা পূর্ণ হয়েছে।'
+            : 'সাময়িক রেট-লিমিট হয়েছে — ৩০ সেকেন্ড পর আবার চেষ্টা করুন।',
           quotaExhausted: true,
         });
         return;
       }
       console.warn('Song lyrics lookup failed:', msg.slice(0, 260));
-      const status = msg.includes('403') ? 403 : msg.includes('400') ? 400 : 502;
-      res.status(status).json({ error: 'গানের লিরিক্স আনা যায়নি।' });
+      const status =
+        explicit.statusCode ||
+        (msg.includes('403') ? 403 : msg.includes('400') ? 400 : 503);
+      res.status(status).json({
+        error:
+          status === 503
+            ? 'Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।'
+            : 'গানের লিরিক্স আনা যায়নি।',
+      });
     } finally {
       inFlightLyricsRequests.delete(cacheKey);
     }
@@ -3618,16 +3767,27 @@ async function startServer() {
 
       res.json(payload);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (isQuotaExhaustedError(msg)) {
+      const msg = formatErrorMessageWithStatus(err);
+      const explicit = err as Error & { statusCode?: number; allDailyExhausted?: boolean };
+      const isQuota =
+        explicit.statusCode === 429 ||
+        (explicit.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+      if (isQuota) {
         res.status(429).json({
-          error: 'আজকের Gemini ফ্রি-টিয়ার কোটা পূর্ণ হয়েছে।',
+          error: explicit.allDailyExhausted
+            ? 'সবগুলো Gemini API Key-এর আজকের দৈনিক কোটা পূর্ণ হয়েছে।'
+            : 'সাময়িক রেট-লিমিট হয়েছে — ৩০ সেকেন্ড পর আবার চেষ্টা করুন।',
           quotaExhausted: true,
         });
         return;
       }
       console.warn('Manual lyrics process failed:', msg.slice(0, 260));
-      res.status(502).json({ error: 'ম্যানুয়াল লিরিক্স প্রসেস করা যায়নি।' });
+      res.status(explicit.statusCode || 503).json({
+        error:
+          explicit.statusCode === 503
+            ? 'Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।'
+            : 'ম্যানুয়াল লিরিক্স প্রসেস করা যায়নি।',
+      });
     }
   });
 
@@ -3690,6 +3850,8 @@ async function startServer() {
   }
 
   const GEMINI_VOICE_CHAT_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
     'gemini-3.1-flash-lite',
     'gemini-4-hydrogen',
     'gemini-3.1-flash-lite-preview',
@@ -4768,17 +4930,27 @@ async function startServer() {
       });
       res.json(result);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const explicitStatus = (err as Error & { statusCode?: number }).statusCode;
-      if (isQuotaExhaustedError(msg) || explicitStatus === 429) {
+      const msg = formatErrorMessageWithStatus(err);
+      const explicit = err as Error & { statusCode?: number; allDailyExhausted?: boolean };
+      const isQuota =
+        explicit.statusCode === 429 ||
+        (explicit.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+      if (isQuota) {
         res.status(429).json({
-          error: 'আজকের Gemini ফ্রি-টিয়ার কোটা সাময়িকভাবে পূর্ণ হয়েছে।',
+          error: explicit.allDailyExhausted
+            ? 'সবগুলো Gemini API Key-এর আজকের দৈনিক কোটা পূর্ণ হয়েছে।'
+            : 'সাময়িক রেট-লিমিট হয়েছে — ৩০ সেকেন্ড পর আবার চেষ্টা করুন।',
           quotaExhausted: true,
         });
         return;
       }
-      const status = explicitStatus || (msg.includes('403') ? 403 : msg.includes('400') ? 400 : 502);
-      res.status(status).json({ error: msg || 'ভয়েস উত্তর তৈরি করা যায়নি।' });
+      const status = explicit.statusCode || (msg.includes('403') ? 403 : msg.includes('400') ? 400 : 503);
+      res.status(status).json({
+        error:
+          status === 503
+            ? 'Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।'
+            : msg || 'ভয়েস উত্তর তৈরি করা যায়নি।',
+      });
     }
   });
 
@@ -4901,11 +5073,17 @@ async function startServer() {
       writeEvent({ done: true, reply: fullReply });
       res.end();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const explicitStatus = (err as Error & { statusCode?: number }).statusCode;
-      const errorMsg =
-        isQuotaExhaustedError(msg) || explicitStatus === 429
-          ? 'আজকের Gemini ফ্রি-টিয়ার কোটা সাময়িকভাবে পূর্ণ হয়েছে।'
+      const msg = formatErrorMessageWithStatus(err);
+      const explicit = err as Error & { statusCode?: number; allDailyExhausted?: boolean };
+      const isQuota =
+        explicit.statusCode === 429 ||
+        (explicit.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+      const errorMsg = isQuota
+        ? explicit.allDailyExhausted
+          ? 'সবগুলো Gemini API Key-এর আজকের দৈনিক কোটা পূর্ণ হয়েছে।'
+          : 'সাময়িক রেট-লিমিট হয়েছে — ৩০ সেকেন্ড পর আবার চেষ্টা করুন।'
+        : explicit.statusCode === 503
+          ? 'Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।'
           : msg || 'ভয়েস উত্তর তৈরি করা যায়নি।';
       writeEvent({ error: errorMsg });
       res.end();
@@ -4972,17 +5150,27 @@ async function startServer() {
         });
         res.json(result);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const explicitStatus = (err as Error & { statusCode?: number }).statusCode;
-        if (isQuotaExhaustedError(msg) || explicitStatus === 429) {
+        const msg = formatErrorMessageWithStatus(err);
+        const explicit = err as Error & { statusCode?: number; allDailyExhausted?: boolean };
+        const isQuota =
+          explicit.statusCode === 429 ||
+          (explicit.statusCode !== 503 && isQuotaExhaustedError(msg, extractErrorStatus(err)));
+        if (isQuota) {
           res.status(429).json({
-            error: 'আজকের Gemini ফ্রি-টিয়ার কোটা সাময়িকভাবে পূর্ণ হয়েছে।',
+            error: explicit.allDailyExhausted
+              ? 'সবগুলো Gemini API Key-এর আজকের দৈনিক কোটা পূর্ণ হয়েছে।'
+              : 'সাময়িক রেট-লিমিট হয়েছে — ৩০ সেকেন্ড পর আবার চেষ্টা করুন।',
             quotaExhausted: true,
           });
           return;
         }
-        const status = explicitStatus || (msg.includes('403') ? 403 : msg.includes('400') ? 400 : 502);
-        res.status(status).json({ error: msg || 'ভয়েস অডিও প্রসেস করা যায়নি।' });
+        const status = explicit.statusCode || (msg.includes('403') ? 403 : msg.includes('400') ? 400 : 503);
+        res.status(status).json({
+          error:
+            status === 503
+              ? 'Gemini সার্ভার সাময়িকভাবে ব্যস্ত — কিছুক্ষণ পর আবার চেষ্টা করুন।'
+              : msg || 'ভয়েস অডিও প্রসেস করা যায়নি।',
+        });
       }
     }
   );
