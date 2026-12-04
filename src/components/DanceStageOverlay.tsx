@@ -40,7 +40,8 @@ function readCachedLyricsForTrack(
 ): Array<{ startSec: number; text: string }> | undefined {
   if (typeof window === 'undefined') return undefined;
   try {
-    const key = `vtr_lyrics_v4:${track.src || ''}:${track.title.trim().toLowerCase()}`;
+    const basis = track.lyricsKey || track.src || '';
+    const key = `vtr_lyrics_v4:${basis}:${track.title.trim().toLowerCase()}`;
     const raw = window.localStorage.getItem(key);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as {
@@ -182,7 +183,7 @@ export function DanceStageOverlay({
       signal: controller.signal,
       body: JSON.stringify({
         title: track.title,
-        subtitle: track.subtitle,
+        subtitle: track.isLocal ? '' : track.subtitle,
         src: track.src,
         durationSec: playback.durationSec > 10 ? playback.durationSec : track.durationSec,
         melodyPreset: track.melodyPreset,

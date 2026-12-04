@@ -39,7 +39,36 @@ import {
   uploadCloudMedia,
 } from '../lib/cloudMediaStore';
 import { removeCachedSongLyrics } from './SkySongLyrics';
+import {
+  clearSavedLocalFolder,
+  getLocalFolderTrackBlob,
+  loadSavedLocalFolderMeta,
+  LocalFolderTrackMeta,
+  persistLocalFolderInBackground,
+  prepareSelectedFolderTracks,
+  updateLocalTrackDuration,
+} from '../lib/localFolderStore';
 import { stormAudio } from '../utils/stormAudio';
+
+function SdCardIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M6 3h8l5 5v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+      <path d="M9 7v3" />
+      <path d="M12 7v3" />
+      <path d="M15 8v2" />
+    </svg>
+  );
+}
 
 export interface AudioPlaybackSync {
   track: AudioTrack | null;
@@ -239,6 +268,10 @@ export function AudioPlayer({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeletingSong, setIsDeletingSong] = useState(false);
 
+  // Offline phone/SD card folder state
+  const [localFolderName, setLocalFolderName] = useState<string | null>(null);
+  const [localFolderTracks, setLocalFolderTracks] = useState<LocalFolderTrackMeta[]>([]);
+
   useEffect(() => {
     setSongPlaylistKind(isBirthdayMode ? 'birthday' : 'normal');
   }, [isBirthdayMode]);
@@ -259,6 +292,9 @@ export function AudioPlayer({
   const synthTimerRef = useRef<number | null>(null);
   const noteIdxRef = useRef(0);
   const blobCacheRef = useRef<Map<string, string>>(new Map());
+  const sdFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const sessionLocalFilesRef = useRef<Map<string, File>>(new Map());
+  const failedLocalTracksRef = useRef<Set<string>>(new Set());
   const seekingUntilRef = useRef<number>(0);
   const lastSeekTargetRef = useRef<number | null>(null);
   const pendingSeekSecRef = useRef<number | null>(null);
@@ -295,7 +331,22 @@ export function AudioPlayer({
     };
   }, [isBirthdayMode]);
 
-  // Merge cloud songs with local real files (or replace unplayable synth placeholders when cloud songs exist)
+  // Restore saved offline phone/SD folder songs from IndexedDB on mount
+  useEffect(() => {
+    let active = true;
+    loadSavedLocalFolderMeta().then((saved) => {
+      if (!active || !saved) return;
+      setLocalFolderName(saved.folderName);
+      setLocalFolderTracks(saved.tracks);
+      setTrackIndex(0);
+      setElapsedSec(0);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Merge local SD/phone folder songs + cloud songs + local real files
   const { playlist, hasRealFiles } = useMemo(() => {
     const activeCloud = isBirthdayMode ? cloudBirthdaySongs : cloudNormalSongs;
     const cloudTracks: AudioTrack[] = activeCloud.map((item) => ({
@@ -310,10 +361,24 @@ export function AudioPlayer({
       cloudItem: item,
     }));
 
-    if (cloudTracks.length > 0) {
-      const merged = folderPlaylist.hasRealFiles
-        ? [...cloudTracks, ...folderPlaylist.tracks]
-        : cloudTracks;
+    const sdTracks: AudioTrack[] = localFolderTracks.map((item) => ({
+      id: item.id,
+      title: item.title,
+      subtitle: localFolderName ? `SD/ফোন · ${localFolderName}` : 'SD/ফোন ফোল্ডার',
+      src: `local-sd://${item.id}`,
+      melodyPreset: isBirthdayMode ? 'birthday_chime' : 'rain',
+      durationSec: item.durationSec > 0 ? item.durationSec : 200,
+      isLocal: true,
+      isVideo: item.isVideo,
+      lyricsKey: item.id,
+    }));
+
+    if (sdTracks.length > 0 || cloudTracks.length > 0) {
+      const merged = [
+        ...sdTracks,
+        ...cloudTracks,
+        ...(folderPlaylist.hasRealFiles ? folderPlaylist.tracks : []),
+      ];
       return { playlist: merged, hasRealFiles: true };
     }
 
@@ -321,7 +386,14 @@ export function AudioPlayer({
       playlist: folderPlaylist.tracks,
       hasRealFiles: folderPlaylist.hasRealFiles,
     };
-  }, [isBirthdayMode, cloudBirthdaySongs, cloudNormalSongs, folderPlaylist]);
+  }, [
+    isBirthdayMode,
+    cloudBirthdaySongs,
+    cloudNormalSongs,
+    folderPlaylist,
+    localFolderTracks,
+    localFolderName,
+  ]);
 
   useEffect(() => {
     if (trackIndex >= playlist.length) {
@@ -373,6 +445,36 @@ export function AudioPlayer({
     setTrackIndex((prev) => (prev - 1 + playlist.length) % playlist.length);
   }, [playlist.length]);
 
+  const resolveLocalTrackBlobUrl = useCallback(async (track: AudioTrack): Promise<string | null> => {
+    const existing = blobCacheRef.current.get(track.src);
+    if (existing) return existing;
+
+    const sessionFile = sessionLocalFilesRef.current.get(track.id);
+    const blob = sessionFile || (await getLocalFolderTrackBlob(track.id));
+    if (!blob) return null;
+
+    const blobUrl = URL.createObjectURL(blob);
+    const activeAudioSrc = audioElRef.current?.getAttribute('data-src');
+    if (blobCacheRef.current.size >= 3) {
+      for (const oldestKey of blobCacheRef.current.keys()) {
+        if (oldestKey !== track.src && oldestKey !== activeAudioSrc) {
+          const oldUrl = blobCacheRef.current.get(oldestKey);
+          blobCacheRef.current.delete(oldestKey);
+          if (oldUrl) {
+            try {
+              URL.revokeObjectURL(oldUrl);
+            } catch {
+              // Ignore revoke errors
+            }
+          }
+          break;
+        }
+      }
+    }
+    blobCacheRef.current.set(track.src, blobUrl);
+    return blobUrl;
+  }, []);
+
   // Background full-song prefetcher so 100% load state & instant seeking work reliably
   useEffect(() => {
     if (!currentTrack) {
@@ -393,6 +495,22 @@ export function AudioPlayer({
       setBufferedPct(100);
       setIsFullyLoaded(true);
       return;
+    }
+
+    if (currentTrack.isLocal) {
+      let active = true;
+      setBufferedPct(0);
+      setIsFullyLoaded(false);
+      void resolveLocalTrackBlobUrl(currentTrack).then((url) => {
+        if (!active) return;
+        if (url) {
+          setBufferedPct(100);
+          setIsFullyLoaded(true);
+        }
+      });
+      return () => {
+        active = false;
+      };
     }
 
     setBufferedPct(0);
@@ -477,7 +595,7 @@ export function AudioPlayer({
       active = false;
       controller.abort();
     };
-  }, [currentTrack, hasRealFiles]);
+  }, [currentTrack, hasRealFiles, resolveLocalTrackBlobUrl]);
 
   // Play / Pause / Auto-play songs strictly independently of Rain & Thunder sound
   useEffect(() => {
@@ -496,7 +614,12 @@ export function AudioPlayer({
     const startPlayback = async () => {
       if (hasRealFiles) {
         if (audio.getAttribute('data-src') !== currentTrack.src) {
-          const cachedBlob = blobCacheRef.current.get(currentTrack.src);
+          let cachedBlob: string | null = blobCacheRef.current.get(currentTrack.src) || null;
+          if (currentTrack.isLocal && !cachedBlob) {
+            cachedBlob = await resolveLocalTrackBlobUrl(currentTrack);
+            if (cancelled) return;
+            if (!cachedBlob) return;
+          }
           audio.src = cachedBlob || currentTrack.src;
           audio.setAttribute('data-src', currentTrack.src);
           if (cachedBlob) {
@@ -519,13 +642,22 @@ export function AudioPlayer({
       }
     };
 
-    startPlayback();
+    void startPlayback();
 
     return () => {
       cancelled = true;
       stopSynth();
     };
-  }, [currentTrack, hasRealFiles, isPlaying, suspendedByVoiceChat, audioUnlocked, startSynth, stopSynth]);
+  }, [
+    currentTrack,
+    hasRealFiles,
+    isPlaying,
+    suspendedByVoiceChat,
+    audioUnlocked,
+    startSynth,
+    stopSynth,
+    resolveLocalTrackBlobUrl,
+  ]);
 
   const updateAudioBufferFallback = useCallback(() => {
     const audio = audioElRef.current;
@@ -786,6 +918,89 @@ export function AudioPlayer({
     }
   };
 
+  const handleSdFolderChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const { folderName, tracks, fileById } = prepareSelectedFolderTracks(files);
+    e.target.value = '';
+
+    if (tracks.length === 0) {
+      setSongNotice('সিলেক্ট করা ফোল্ডারে কোনো অডিও বা ভিডিও গান পাওয়া যায়নি।');
+      window.setTimeout(() => setSongNotice(null), 4000);
+      return;
+    }
+
+    // Revoke previous local-sd:// blob URLs cleanly
+    for (const [k, url] of blobCacheRef.current.entries()) {
+      if (k.startsWith('local-sd://')) {
+        blobCacheRef.current.delete(k);
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+    }
+
+    failedLocalTracksRef.current.clear();
+    sessionLocalFilesRef.current = fileById;
+
+    // Pre-create first track blob URL synchronously for instant playback
+    const firstFile = fileById.get(tracks[0].id);
+    if (firstFile) {
+      blobCacheRef.current.set(`local-sd://${tracks[0].id}`, URL.createObjectURL(firstFile));
+    }
+
+    setLocalFolderName(folderName);
+    setLocalFolderTracks(tracks);
+    setShowUploadPanel(false);
+    setDeleteTarget(null);
+    setSongUploadError(null);
+    setTrackIndex(0);
+    setElapsedSec(0);
+    setIsPlaying(true);
+
+    setSongNotice(`${folderName} থেকে ${tracks.length}টি গান অফলাইন প্লেলিস্টে যুক্ত হয়েছে।`);
+    window.setTimeout(() => setSongNotice(null), 4000);
+
+    void persistLocalFolderInBackground({ folderName, tracks, fileById }).then((res) => {
+      if (res.skippedCount > 0 && res.savedBlobCount > 0) {
+        setSongNotice(
+          `${folderName}: ${res.savedBlobCount}টি গান অফলাইনে সেভ হয়েছে (বড় কিছু ফাইল শুধু এই সেশনে চলবে)।`
+        );
+        window.setTimeout(() => setSongNotice(null), 4500);
+      }
+    });
+  };
+
+  const handleClearSdFolder = () => {
+    void clearSavedLocalFolder();
+    sessionLocalFilesRef.current.clear();
+    failedLocalTracksRef.current.clear();
+    for (const [k, url] of blobCacheRef.current.entries()) {
+      if (k.startsWith('local-sd://')) {
+        blobCacheRef.current.delete(k);
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+    }
+    if (currentTrack?.isLocal && audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current.removeAttribute('data-src');
+      audioElRef.current.removeAttribute('data-blob-src');
+    }
+    setLocalFolderName(null);
+    setLocalFolderTracks([]);
+    setTrackIndex(0);
+    setElapsedSec(0);
+    setSongNotice('ফোন/SD ফোল্ডার তালিকা থেকে সরানো হয়েছে।');
+    window.setTimeout(() => setSongNotice(null), 3000);
+  };
+
   const formatTime = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -801,6 +1016,16 @@ export function AudioPlayer({
           : 'fixed bottom-2.5 right-2.5 z-40 flex max-w-[calc(100vw-20px)] flex-col items-end gap-2 sm:bottom-4 sm:right-4'
       }
     >
+      <input
+        ref={sdFolderInputRef}
+        type="file"
+        multiple
+        // @ts-expect-error webkitdirectory & directory enable folder picking on Android Chrome and desktop browsers
+        webkitdirectory=""
+        directory=""
+        onChange={handleSdFolderChange}
+        className="hidden"
+      />
       <audio
         ref={audioElRef}
         onEnded={handleNext}
@@ -812,8 +1037,33 @@ export function AudioPlayer({
             pendingSeekSecRef.current = null;
             audio.currentTime = target;
           }
+          if (
+            audio &&
+            currentTrack?.isLocal &&
+            Number.isFinite(audio.duration) &&
+            audio.duration > 0
+          ) {
+            const roundedDur = Math.round(audio.duration);
+            if (Math.abs(currentTrack.durationSec - roundedDur) >= 2) {
+              setLocalFolderTracks((prev) =>
+                prev.map((item) =>
+                  item.id === currentTrack.id ? { ...item, durationSec: roundedDur } : item
+                )
+              );
+              void updateLocalTrackDuration(currentTrack.id, roundedDur);
+            }
+          }
           updateAudioBufferFallback();
           emitPlaybackSync(true);
+        }}
+        onError={() => {
+          if (!currentTrack?.isLocal) return;
+          failedLocalTracksRef.current.add(currentTrack.id);
+          if (playlist.length > 1 && failedLocalTracksRef.current.size < playlist.length) {
+            setSongNotice(`${currentTrack.title} প্লে করা যায়নি — পরের গান চলছে।`);
+            window.setTimeout(() => setSongNotice(null), 3000);
+            handleNext();
+          }
         }}
         onProgress={() => {
           updateAudioBufferFallback();
@@ -868,6 +1118,27 @@ export function AudioPlayer({
               >
                 <Plus className="h-3 w-3" />
                 <span>{showUploadPanel ? 'তালিকা' : 'গান যোগ'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSongUploadError(null);
+                  setDeleteTarget(null);
+                  sdFolderInputRef.current?.click();
+                }}
+                title={
+                  localFolderTracks.length > 0
+                    ? `SD/ফোন ফোল্ডার বদলান (${localFolderName || 'ফোল্ডার'})`
+                    : 'ফোন মেমোরি বা SD কার্ডের ফোল্ডার থেকে অফলাইনে গান চালান'
+                }
+                aria-label="SD কার্ড ফোল্ডার বাছুন"
+                className={`flex h-6 w-6 items-center justify-center rounded-lg border transition-colors ${
+                  localFolderTracks.length > 0
+                    ? 'border-emerald-300/45 bg-emerald-400/20 text-emerald-200 hover:bg-emerald-400/30'
+                    : 'border-white/15 bg-white/5 text-sky-200 hover:bg-white/10'
+                }`}
+              >
+                <SdCardIcon className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -1068,9 +1339,31 @@ export function AudioPlayer({
                 </form>
               )}
 
+              {localFolderTracks.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[10.5px] text-emerald-200">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <SdCardIcon className="h-3 w-3 shrink-0 text-emerald-300" />
+                    <span className="truncate">
+                      {localFolderName || 'SD/ফোন'} ({localFolderTracks.length}টি)
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleClearSdFolder}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-emerald-100/80 hover:bg-white/10 hover:text-white"
+                    title="SD ফোল্ডার তালিকা থেকে সরান"
+                  >
+                    সরান
+                  </button>
+                </div>
+              )}
+
               <ul className="max-h-44 space-y-1 overflow-y-auto pr-1">
                 {playlist.map((track, idx) => {
                   const active = idx === trackIndex;
+                  const localMeta = track.isLocal
+                    ? localFolderTracks.find((t) => t.id === track.id)
+                    : undefined;
                   return (
                     <li key={track.id} className="flex items-center gap-1">
                       <button
@@ -1087,11 +1380,17 @@ export function AudioPlayer({
                         }`}
                       >
                         <span className="flex min-w-0 items-center gap-1.5 pr-2">
-                          {track.isCloud && <Cloud className="h-3 w-3 shrink-0 text-sky-300/80" />}
+                          {track.isLocal ? (
+                            <SdCardIcon className="h-3 w-3 shrink-0 text-emerald-300/85" />
+                          ) : track.isCloud ? (
+                            <Cloud className="h-3 w-3 shrink-0 text-sky-300/80" />
+                          ) : null}
                           <span className="truncate font-medium">{track.title}</span>
                         </span>
                         <span className="font-mono-tabular shrink-0 text-[11px] text-slate-400">
-                          {formatTime(track.durationSec)}
+                          {track.isLocal && (!localMeta || localMeta.durationSec <= 0)
+                            ? '--:--'
+                            : formatTime(track.durationSec)}
                         </span>
                       </button>
 

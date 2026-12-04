@@ -7,6 +7,11 @@ import {
   resolveSongLyricsDocId,
   saveSongLyricsToFirestore,
 } from '../lib/songLyricsStore';
+import {
+  deleteLocalTrackLyrics,
+  getLocalTrackLyrics,
+  saveLocalTrackLyrics,
+} from '../lib/localFolderStore';
 import { LyricsEditModal } from './LyricsEditModal';
 
 interface LyricLine {
@@ -72,7 +77,7 @@ export function removeCachedSongLyrics(src: string, title: string): void {
   }
 }
 
-function readCachedLyrics(key: string): SongLyricsResult | null {
+function readCachedLyrics(key: string, ignoreExpiry = false): SongLyricsResult | null {
   const mem = memoryLyricsCache.get(key);
   if (mem) return mem;
   if (typeof window === 'undefined') return null;
@@ -83,7 +88,7 @@ function readCachedLyrics(key: string): SongLyricsResult | null {
     if (
       parsed &&
       typeof parsed.savedAt === 'number' &&
-      Date.now() - parsed.savedAt < CLIENT_LYRICS_CACHE_TTL_MS &&
+      (ignoreExpiry || Date.now() - parsed.savedAt < CLIENT_LYRICS_CACHE_TTL_MS) &&
       parsed.data &&
       Array.isArray(parsed.data.lines)
     ) {
@@ -96,16 +101,24 @@ function readCachedLyrics(key: string): SongLyricsResult | null {
   return null;
 }
 
-function writeCachedLyrics(key: string, data: SongLyricsResult): void {
+function writeCachedLyrics(key: string, data: SongLyricsResult, localTrackId?: string): void {
+  const hasContent = Boolean(data.instrumental) || (Array.isArray(data.lines) && data.lines.length > 0);
+  if (localTrackId && !hasContent) {
+    return;
+  }
   memoryLyricsCache.set(key, data);
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      key,
-      JSON.stringify({ savedAt: Date.now(), data })
-    );
-  } catch {
-    // Ignore storage quota errors
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({ savedAt: Date.now(), data })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  if (localTrackId && hasContent) {
+    void saveLocalTrackLyrics(localTrackId, data);
   }
 }
 
@@ -118,24 +131,25 @@ export function SkySongLyrics({
   openMenuTrigger = 0,
 }: SkySongLyricsProps) {
   const track = playback.track;
+  const cacheBasis = track ? track.lyricsKey || track.src : '';
   const trackKey = useMemo(
-    () => (track ? makeTrackCacheKey(track.src, track.title) : ''),
-    [track]
+    () => (track ? makeTrackCacheKey(cacheBasis, track.title) : ''),
+    [track, cacheBasis]
   );
   const lyricsDocId = useMemo(
     () =>
       track
         ? resolveSongLyricsDocId({
             trackId: track.id,
-            isCloud: track.isCloud,
-            src: track.src,
+            isCloud: Boolean(track.isCloud || track.isLocal),
+            src: cacheBasis,
           })
         : '',
-    [track]
+    [track, cacheBasis]
   );
 
   const [lyricsData, setLyricsData] = useState<SongLyricsResult | null>(() =>
-    trackKey ? readCachedLyrics(trackKey) : null
+    trackKey ? readCachedLyrics(trackKey, Boolean(track?.isLocal)) : null
   );
   const [isLoading, setIsLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -144,6 +158,7 @@ export function SkySongLyrics({
   const [editModalInitialMode, setEditModalInitialMode] = useState<'edit' | 'upload'>('edit');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [isAiReloading, setIsAiReloading] = useState(false);
+  const [onlineRetryTick, setOnlineRetryTick] = useState(0);
 
   const durationRef = useRef<number>(playback.durationSec > 0 ? playback.durationSec : track?.durationSec || 200);
   durationRef.current = playback.durationSec > 0 ? playback.durationSec : track?.durationSec || 200;
@@ -193,7 +208,8 @@ export function SkySongLyrics({
       return;
     }
 
-    const cached = readCachedLyrics(trackKey);
+    const isLocalTrack = Boolean(track.isLocal);
+    const cached = readCachedLyrics(trackKey, isLocalTrack);
     if (cached) {
       setLyricsData(cached);
       setIsLoading(false);
@@ -208,6 +224,29 @@ export function SkySongLyrics({
 
     (async () => {
       try {
+        if (isLocalTrack) {
+          const idbSaved = await getLocalTrackLyrics(track.id).catch(() => null);
+          if (cancelled) return;
+          if (idbSaved) {
+            const fromIdb: SongLyricsResult = {
+              songTitle: idbSaved.songTitle,
+              artist: idbSaved.artist,
+              instrumental: idbSaved.instrumental,
+              sourceType: idbSaved.sourceType,
+              lines: idbSaved.lines,
+            };
+            writeCachedLyrics(trackKey, fromIdb);
+            setLyricsData(fromIdb);
+            setErrorText(null);
+            return;
+          }
+        }
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setErrorText('অফলাইন মোড — অনলাইনে এলে এই গানের লিরিক্স সেভ হবে।');
+          return;
+        }
+
         const saved = await getSavedSongLyrics(activeBoxId, lyricsDocId).catch(() => null);
         if (cancelled) return;
         if (saved) {
@@ -218,7 +257,7 @@ export function SkySongLyrics({
             sourceType: saved.sourceType,
             lines: saved.lines,
           };
-          writeCachedLyrics(trackKey, fromCloud);
+          writeCachedLyrics(trackKey, fromCloud, isLocalTrack ? track.id : undefined);
           setLyricsData(fromCloud);
           setErrorText(null);
           return;
@@ -229,7 +268,7 @@ export function SkySongLyrics({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             title: track.title,
-            subtitle: track.subtitle,
+            subtitle: isLocalTrack ? '' : track.subtitle,
             src: track.src,
             durationSec: durationRef.current,
           }),
@@ -242,7 +281,7 @@ export function SkySongLyrics({
         }
         if (cancelled) return;
 
-        writeCachedLyrics(trackKey, json);
+        writeCachedLyrics(trackKey, json, isLocalTrack ? track.id : undefined);
         setLyricsData(json);
         setErrorText(null);
 
@@ -267,7 +306,14 @@ export function SkySongLyrics({
     return () => {
       cancelled = true;
     };
-  }, [isVisible, playback.hasRealFiles, track, trackKey, lyricsDocId, activeBoxId]);
+  }, [isVisible, playback.hasRealFiles, track, trackKey, lyricsDocId, activeBoxId, onlineRetryTick]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !track?.isLocal || lyricsData || !errorText) return;
+    const handleOnline = () => setOnlineRetryTick((n) => n + 1);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [track?.isLocal, lyricsData, errorText]);
 
   if (!isVisible || !playback.hasRealFiles || !track) {
     return null;
@@ -381,14 +427,15 @@ export function SkySongLyrics({
     setActionNotice('এআই ভুল শুধরে নতুন করে লিরিক্স তৈরি করছে...');
 
     try {
-      removeCachedSongLyrics(track.src, track.title);
+      const localBasis = track.lyricsKey || track.src;
+      removeCachedSongLyrics(localBasis, track.title);
 
       const res = await fetch('/api/songs/lyrics', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: track.title,
-          subtitle: track.subtitle,
+          subtitle: track.isLocal ? '' : track.subtitle,
           src: track.src,
           durationSec: durationRef.current,
           forceRefresh: true,
@@ -402,7 +449,7 @@ export function SkySongLyrics({
         throw new Error(json.error || 'নতুন লিরিক্স তৈরি করা যায়নি।');
       }
 
-      writeCachedLyrics(trackKey, json);
+      writeCachedLyrics(trackKey, json, track.isLocal ? track.id : undefined);
       setLyricsData(json);
       setErrorText(null);
 
@@ -434,7 +481,10 @@ export function SkySongLyrics({
 
     setShowMenu(false);
     try {
-      removeCachedSongLyrics(track.src, track.title);
+      removeCachedSongLyrics(track.lyricsKey || track.src, track.title);
+      if (track.isLocal) {
+        await deleteLocalTrackLyrics(track.id);
+      }
       setLyricsData(null);
       if (activeBoxId) {
         await deleteSavedSongLyrics(activeBoxId, lyricsDocId);
@@ -453,13 +503,14 @@ export function SkySongLyrics({
     if (!track || !trackKey || !lyricsDocId) return;
     const updatedData: SongLyricsResult = {
       songTitle: lyricsData?.songTitle || track.title,
-      artist: lyricsData?.artist || track.subtitle,
+      artist: lyricsData?.artist || (track.isLocal ? '' : track.subtitle),
       instrumental: false,
       sourceType: 'manual',
       lines: updatedLines,
     };
-    writeCachedLyrics(trackKey, updatedData);
+    writeCachedLyrics(trackKey, updatedData, track.isLocal ? track.id : undefined);
     setLyricsData(updatedData);
+    setErrorText(null);
     if (activeBoxId) {
       await saveSongLyricsToFirestore({
         boxId: activeBoxId,
@@ -485,7 +536,7 @@ export function SkySongLyrics({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: track.title,
-        subtitle: track.subtitle,
+        subtitle: track.isLocal ? '' : track.subtitle,
         src: track.src,
         durationSec: durationRef.current,
         rawLyricsText: rawText,
@@ -506,13 +557,13 @@ export function SkySongLyrics({
 
     const updatedData: SongLyricsResult = {
       songTitle: json.songTitle || lyricsData?.songTitle || track.title,
-      artist: json.artist || lyricsData?.artist || track.subtitle,
+      artist: json.artist || lyricsData?.artist || (track.isLocal ? '' : track.subtitle),
       instrumental: false,
       sourceType: 'manual',
       lines: formattedLines,
     };
 
-    writeCachedLyrics(trackKey, updatedData);
+    writeCachedLyrics(trackKey, updatedData, track.isLocal ? track.id : undefined);
     setLyricsData(updatedData);
     setErrorText(null);
 

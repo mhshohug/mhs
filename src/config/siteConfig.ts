@@ -10,6 +10,9 @@ export interface AudioTrack {
   durationSec: number;
   isCloud?: boolean;
   cloudItem?: CloudMediaItem;
+  isLocal?: boolean;
+  isVideo?: boolean;
+  lyricsKey?: string;
 }
 
 export interface BirthdayStanza {
