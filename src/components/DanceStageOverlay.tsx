@@ -5,13 +5,12 @@ import {
   blendSkeletonPoses,
   DanceChoreographyPlan,
   DanceEmotion,
-  DanceMoveDef,
   DancerSkeletonPose,
   DanceSectionCue,
   DanceStoryAction,
   evaluateDanceMovePose,
   evaluateIdlePose,
-  getDanceMove,
+  resolvePhraseChoreography,
 } from '../utils/danceChoreography';
 import {
   computeCamera3DTarget,
@@ -29,7 +28,9 @@ interface DanceStageOverlayProps {
 }
 
 const PLAN_MEMORY_CACHE = new Map<string, DanceChoreographyPlan>();
-const SESSION_CACHE_PREFIX = 'vtr_dance_plan_v5_';
+const SESSION_CACHE_PREFIX = 'vtr_dance_plan_v7_';
+
+type TimedLyricLine = { startSec: number; text: string };
 
 function makeTrackCacheKey(track: NonNullable<AudioPlaybackSync['track']>): string {
   return `${track.id}|${track.src || ''}|${track.melodyPreset || ''}|${Math.round(track.durationSec || 0)}`;
@@ -37,7 +38,7 @@ function makeTrackCacheKey(track: NonNullable<AudioPlaybackSync['track']>): stri
 
 function readCachedLyricsForTrack(
   track: NonNullable<AudioPlaybackSync['track']>
-): Array<{ startSec: number; text: string }> | undefined {
+): TimedLyricLine[] | undefined {
   if (typeof window === 'undefined') return undefined;
   try {
     const basis = track.lyricsKey || track.src || '';
@@ -58,11 +59,24 @@ function readCachedLyricsForTrack(
             : '',
       }))
       .filter((l) => l.text.length > 0)
-      .slice(0, 24);
+      .slice(0, 36);
     return cleaned.length > 0 ? cleaned : undefined;
   } catch {
     return undefined;
   }
+}
+
+function findActiveLyricText(lines: TimedLyricLine[], timeSec: number): string | undefined {
+  if (lines.length === 0) return undefined;
+  let active: string | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startSec <= timeSec + 0.35) {
+      active = lines[i].text;
+    } else {
+      break;
+    }
+  }
+  return active;
 }
 
 function readCachedPlan(key: string): DanceChoreographyPlan | null {
@@ -128,33 +142,49 @@ export function DanceStageOverlay({
   playbackRef.current = playback;
   const planRef = useRef(plan);
   planRef.current = plan;
+  const liveLyricsRef = useRef<TimedLyricLine[]>([]);
 
-  // High-precision playback clock interpolation
-  const clockRef = useRef<{ baseAudioSec: number; basePerfMs: number; wasPlaying: boolean }>({
+  // High-precision playback clock interpolation & continuous beat accumulator (prevents tempoMultiplier jumps!)
+  const clockRef = useRef<{
+    baseAudioSec: number;
+    basePerfMs: number;
+    wasPlaying: boolean;
+    continuousBeat: number;
+    lastTrackId: string | undefined;
+  }>({
     baseAudioSec: playback.currentTimeSec,
     basePerfMs: typeof performance !== 'undefined' ? performance.now() : 0,
     wasPlaying: playback.isPlaying,
+    continuousBeat: 0,
+    lastTrackId: playback.track?.id,
   });
 
   useEffect(() => {
     const nowMs = performance.now();
     const c = clockRef.current;
     const est = c.wasPlaying ? c.baseAudioSec + (nowMs - c.basePerfMs) / 1000 : c.baseAudioSec;
-    if (
-      playback.isPlaying !== c.wasPlaying ||
-      Math.abs(playback.currentTimeSec - est) > 0.28
-    ) {
+    const trackChanged = playback.track?.id !== c.lastTrackId;
+    const jumped = Math.abs(playback.currentTimeSec - est) > 0.35;
+    if (trackChanged || jumped) {
+      const bpm = planRef.current?.bpm ?? 108;
+      const offset = planRef.current?.beatOffsetSec ?? 0;
+      c.continuousBeat = Math.max(0, (playback.currentTimeSec - offset) * (bpm / 60));
+      c.lastTrackId = playback.track?.id;
+    }
+    if (playback.isPlaying !== c.wasPlaying || jumped || trackChanged) {
       c.baseAudioSec = playback.currentTimeSec;
       c.basePerfMs = nowMs;
       c.wasPlaying = playback.isPlaying;
     }
   }, [playback.currentTimeSec, playback.isPlaying, playback.track?.id]);
 
-  // Fetch Gemini AI choreography whenever the track changes & Dance Mode is visible
+  // Fetch Gemini AI choreography whenever the track changes & Dance Mode is visible;
+  // also re-sync gracefully if timed lyrics arrive shortly after playback starts!
   useEffect(() => {
     if (!isVisible) return;
     const track = playback.track;
     if (!track) {
+      liveLyricsRef.current = [];
       setPlan(null);
       setAiStatus('idle');
       setAiErrorMsg(null);
@@ -162,53 +192,91 @@ export function DanceStageOverlay({
     }
 
     const cacheKey = makeTrackCacheKey(track);
+    const initialLyrics = readCachedLyricsForTrack(track) ?? [];
+    liveLyricsRef.current = initialLyrics;
+
+    let activeController: AbortController | null = null;
+    let pollTimerId = 0;
+
+    const requestPlan = (lyricsLines: TimedLyricLine[], forceRefresh: boolean) => {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+
+      if (!forceRefresh) {
+        setPlan(null);
+        setAiStatus('loading');
+        setAiErrorMsg(null);
+      }
+
+      fetch('/api/dance/choreograph', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          title: track.title,
+          subtitle: track.isLocal ? '' : track.subtitle,
+          src: track.src,
+          durationSec: playback.durationSec > 10 ? playback.durationSec : track.durationSec,
+          melodyPreset: track.melodyPreset,
+          lyricsLines: lyricsLines.length > 0 ? lyricsLines : undefined,
+        }),
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as DanceChoreographyPlan & { error?: string };
+          if (!res.ok || !Array.isArray(data.sections) || data.sections.length === 0) {
+            throw new Error(data.error || 'AI ডান্স কোরিওগ্রাফি তৈরি করতে পারেনি।');
+          }
+          writeCachedPlan(cacheKey, data);
+          setPlan(data);
+          setAiStatus('ready');
+          setAiErrorMsg(null);
+        })
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          if (!forceRefresh) {
+            setAiStatus('error');
+            setAiErrorMsg(
+              err instanceof Error ? err.message : 'AI ডান্স কোরিওগ্রাফি লোড করা যায়নি।'
+            );
+          }
+        });
+    };
+
     const cached = readCachedPlan(cacheKey);
     if (cached) {
       setPlan(cached);
       setAiStatus('ready');
       setAiErrorMsg(null);
-      return;
+    } else {
+      requestPlan(initialLyrics, false);
     }
 
-    const controller = new AbortController();
-    setPlan(null);
-    setAiStatus('loading');
-    setAiErrorMsg(null);
-
-    const cachedLyrics = readCachedLyricsForTrack(track);
-
-    fetch('/api/dance/choreograph', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        title: track.title,
-        subtitle: track.isLocal ? '' : track.subtitle,
-        src: track.src,
-        durationSec: playback.durationSec > 10 ? playback.durationSec : track.durationSec,
-        melodyPreset: track.melodyPreset,
-        lyricsLines: cachedLyrics,
-      }),
-    })
-      .then(async (res) => {
-        const data = (await res.json().catch(() => ({}))) as DanceChoreographyPlan & { error?: string };
-        if (!res.ok || !Array.isArray(data.sections) || data.sections.length === 0) {
-          throw new Error(data.error || 'AI ডান্স কোরিওগ্রাফি তৈরি করতে পারেনি।');
+    // If SkySongLyrics writes lyrics to localStorage a moment after playback starts, pick them up live
+    if (initialLyrics.length === 0) {
+      let attempts = 0;
+      const pollLyrics = () => {
+        attempts += 1;
+        const found = readCachedLyricsForTrack(track);
+        if (found && found.length > 0) {
+          liveLyricsRef.current = found;
+          // Upgrade choreography with full lyrics context if cached plan lacked lyrics summary
+          if (!planRef.current?.lyricsSummary) {
+            requestPlan(found, Boolean(planRef.current));
+          }
+          return;
         }
-        writeCachedPlan(cacheKey, data);
-        setPlan(data);
-        setAiStatus('ready');
-        setAiErrorMsg(null);
-      })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setAiStatus('error');
-        setAiErrorMsg(
-          err instanceof Error ? err.message : 'AI ডান্স কোরিওগ্রাফি লোড করা যায়নি।'
-        );
-      });
+        if (attempts < 12) {
+          pollTimerId = window.setTimeout(pollLyrics, 1500);
+        }
+      };
+      pollTimerId = window.setTimeout(pollLyrics, 1500);
+    }
 
-    return () => controller.abort();
+    return () => {
+      window.clearTimeout(pollTimerId);
+      activeController?.abort();
+    };
   }, [
     isVisible,
     playback.track?.id,
@@ -247,16 +315,27 @@ export function DanceStageOverlay({
       moveKey: 'idle',
       fromPose: evaluateIdlePose('boy', 0),
       elapsed: 1,
-      duration: 0.34,
+      duration: 0.48,
       lastPose: evaluateIdlePose('boy', 0),
     };
     const girlTransition = {
       moveKey: 'idle',
       fromPose: evaluateIdlePose('girl', 0),
       elapsed: 1,
-      duration: 0.34,
+      duration: 0.48,
       lastPose: evaluateIdlePose('girl', 0),
     };
+
+    // Exponentially damped stage placement & final pose state (prevents sudden side-to-side teleports!)
+    const initialPlace = computeDuetPartnerPlacement('sync', false, 0, 0);
+    const dampedPlace = {
+      boyOffset: { ...initialPlace.boyOffset },
+      girlOffset: { ...initialPlace.girlOffset },
+      boyYawBias: initialPlace.boyYawBias,
+      girlYawBias: initialPlace.girlYawBias,
+    };
+    let smoothBoyFinal = evaluateIdlePose('boy', 0);
+    let smoothGirlFinal = evaluateIdlePose('girl', 0);
 
     const handleResize = () => {
       const rect = mountEl.getBoundingClientRect();
@@ -350,43 +429,40 @@ export function DanceStageOverlay({
       let girlMoveKey = 'idle';
 
       if (isActivelyDancing && activePlan) {
+        // Advance beatFloat incrementally so section tempoMultiplier changes NEVER cause teleportation!
         const sec = findActiveSection(activePlan, songTimeSec);
         activeStyle = sec.style;
-        activeEmotion = sec.emotion ?? activePlan.storyMood ?? 'romantic';
         activeStoryAction = sec.storyAction;
         duetMode = sec.duetMode;
         cameraMode = sec.cameraMode;
-        liveEnergy = sampleEnergyCurve(activePlan, songTimeSec, sec.energy);
 
-        beatFloat = Math.max(
+        const baseLiveEnergy = sampleEnergyCurve(activePlan, songTimeSec, sec.energy);
+        const prevEnergy = sampleEnergyCurve(activePlan, Math.max(0, songTimeSec - 0.75), sec.energy);
+        const energyDelta = Math.max(-0.14, Math.min(0.18, baseLiveEnergy - prevEnergy));
+        liveEnergy = Math.max(0.20, Math.min(1, baseLiveEnergy + energyDelta * 0.45));
+
+        clk.continuousBeat = Math.max(
           0,
-          (songTimeSec - activePlan.beatOffsetSec) * (activePlan.bpm / 60) * sec.tempoMultiplier
+          clk.continuousBeat + dt * (activePlan.bpm / 60) * sec.tempoMultiplier
         );
+        beatFloat = clk.continuousBeat;
 
-        // Synchronized 8-beat Just Dance duet phrases: both partners stay locked in the same footwork family
-        const altPhrase = Math.floor(beatFloat / 8) % 2 === 1;
-        const bIdx = altPhrase ? sec.altBoyMoveIndex : sec.boyMoveIndex;
-        const gIdxRaw = altPhrase ? sec.altGirlMoveIndex : sec.girlMoveIndex;
-        const boyFootBase = Math.floor(bIdx / 8) * 8;
-        const gIdx =
-          sec.duetMode === 'call_response'
-            ? gIdxRaw
-            : (boyFootBase + (gIdxRaw % 8)) % 96;
+        // Synchronize live active lyric line + sound energy + multi-culture phrase rotation
+        const activeLyricText =
+          findActiveLyricText(liveLyricsRef.current, songTimeSec) || sec.lyricCue;
 
-        const boyMove: DanceMoveDef = getDanceMove(sec.style, bIdx);
-        const girlMove: DanceMoveDef = getDanceMove(sec.style, gIdx);
+        const resolved = resolvePhraseChoreography({
+          section: sec,
+          beatFloat,
+          liveEnergy,
+          activeLyricText,
+        });
+        activeEmotion = resolved.emotion;
 
-        boyMoveKey = boyMove.id;
-        girlMoveKey = girlMove.id;
+        const { boyMove, girlMove, culturalRegion, mirrorSign } = resolved;
+        boyMoveKey = `${boyMove.id}_${culturalRegion}_${activeEmotion}`;
+        girlMoveKey = `${girlMove.id}_${culturalRegion}_${activeEmotion}`;
 
-        const useMirroredDuet =
-          sec.duetMode === 'mirror' ||
-          sec.duetMode === 'partner_orbit' ||
-          activeStoryAction === 'hand_hold_sway' ||
-          activeStoryAction === 'romantic_gaze' ||
-          activeStoryAction === 'sad_longing' ||
-          activeStoryAction === 'heart_confession';
-        const mirrorSign = useMirroredDuet && sec.duetMode !== 'sync' ? -1 : 1;
         let boyBeat = beatFloat;
         let girlBeat = beatFloat;
         let boyEng = liveEnergy;
@@ -402,22 +478,29 @@ export function DanceStageOverlay({
           boyBeat = Math.max(0, beatFloat - 0.10);
         }
 
-        targetBoyPose = evaluateDanceMovePose(boyMove, 'boy', boyBeat, boyEng, 1, activeEmotion);
+        targetBoyPose = evaluateDanceMovePose(
+          boyMove,
+          'boy',
+          boyBeat,
+          boyEng,
+          1,
+          activeEmotion,
+          culturalRegion
+        );
         targetGirlPose = evaluateDanceMovePose(
           girlMove,
           'girl',
           girlBeat,
           girlEng,
           mirrorSign,
-          activeEmotion
+          activeEmotion,
+          culturalRegion
         );
       } else {
-        // Music stopped / paused -> stand naturally together with calm idle breathing
         targetBoyPose = evaluateIdlePose('boy', tSec);
         targetGirlPose = evaluateIdlePose('girl', tSec);
       }
 
-      // Trigger smooth blend snapshot on move/state transition
       if (boyMoveKey !== boyTransition.moveKey) {
         boyTransition.moveKey = boyMoveKey;
         boyTransition.fromPose = boyTransition.lastPose;
@@ -452,21 +535,39 @@ export function DanceStageOverlay({
       boyTransition.lastPose = finalBoyPose;
       girlTransition.lastPose = finalGirlPose;
 
-      // Partner stage positioning, interactive couple choreography & collision clearance
-      const placement = computeDuetPartnerPlacement(
+      // Smoothly damp stage placement so mode switches glide seamlessly across the floor!
+      const rawPlacement = computeDuetPartnerPlacement(
         duetMode,
         isActivelyDancing,
         beatFloat,
         tSec,
         activeStoryAction
       );
+      const placeAlpha = 1 - Math.exp(-dt * 4.2);
+      dampedPlace.boyOffset.x += (rawPlacement.boyOffset.x - dampedPlace.boyOffset.x) * placeAlpha;
+      dampedPlace.boyOffset.y += (rawPlacement.boyOffset.y - dampedPlace.boyOffset.y) * placeAlpha;
+      dampedPlace.boyOffset.z += (rawPlacement.boyOffset.z - dampedPlace.boyOffset.z) * placeAlpha;
+      dampedPlace.girlOffset.x += (rawPlacement.girlOffset.x - dampedPlace.girlOffset.x) * placeAlpha;
+      dampedPlace.girlOffset.y += (rawPlacement.girlOffset.y - dampedPlace.girlOffset.y) * placeAlpha;
+      dampedPlace.girlOffset.z += (rawPlacement.girlOffset.z - dampedPlace.girlOffset.z) * placeAlpha;
+      const dBoyYaw = Math.atan2(
+        Math.sin(rawPlacement.boyYawBias - dampedPlace.boyYawBias),
+        Math.cos(rawPlacement.boyYawBias - dampedPlace.boyYawBias)
+      );
+      const dGirlYaw = Math.atan2(
+        Math.sin(rawPlacement.girlYawBias - dampedPlace.girlYawBias),
+        Math.cos(rawPlacement.girlYawBias - dampedPlace.girlYawBias)
+      );
+      dampedPlace.boyYawBias += dBoyYaw * placeAlpha;
+      dampedPlace.girlYawBias += dGirlYaw * placeAlpha;
+
       const couple = applyCoupleChoreographyAndClearance({
         boyPose: finalBoyPose,
         girlPose: finalGirlPose,
-        boyOffset: placement.boyOffset,
-        girlOffset: placement.girlOffset,
-        boyYawBias: placement.boyYawBias,
-        girlYawBias: placement.girlYawBias,
+        boyOffset: dampedPlace.boyOffset,
+        girlOffset: dampedPlace.girlOffset,
+        boyYawBias: dampedPlace.boyYawBias,
+        girlYawBias: dampedPlace.girlYawBias,
         duetMode,
         style: activeStyle,
         emotion: activeEmotion,
@@ -476,7 +577,11 @@ export function DanceStageOverlay({
         tSec,
       });
 
-      // Calm tripod 3D camera
+      // Second-stage exponential output smoothing eliminates any residual 1-frame IK/snap twitches
+      const poseAlpha = 1 - Math.exp(-dt * 16);
+      smoothBoyFinal = blendSkeletonPoses(smoothBoyFinal, couple.boyPose, poseAlpha);
+      smoothGirlFinal = blendSkeletonPoses(smoothGirlFinal, couple.girlPose, poseAlpha);
+
       const targetCam = computeCamera3DTarget(
         cameraMode,
         isActivelyDancing,
@@ -488,8 +593,8 @@ export function DanceStageOverlay({
       const cam = camStateRef.current;
 
       stage3d.updateAndRender({
-        boyPose: couple.boyPose,
-        girlPose: couple.girlPose,
+        boyPose: smoothBoyFinal,
+        girlPose: smoothGirlFinal,
         boyOffset: couple.boyOffset,
         girlOffset: couple.girlOffset,
         camState: cam,
