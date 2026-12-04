@@ -330,6 +330,7 @@ service cloud.firestore {
         data.createdAt == request.time &&
         (
           lyricsId.matches('^local_song_[a-f0-9]{24}$') ||
+          lyricsId.matches('^sd_[a-f0-9]{24}(_[0-9]+)?$') ||
           (
             exists(/databases/$(database)/documents/chirkut_boxes/$(boxId)/media/$(lyricsId)) &&
             get(/databases/$(database)/documents/chirkut_boxes/$(boxId)/media/$(lyricsId)).data.kind == 'song' &&

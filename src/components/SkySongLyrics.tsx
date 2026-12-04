@@ -460,6 +460,8 @@ export function SkySongLyrics({
           fallbackTitle: track.title,
           data: json,
           overwrite: true,
+        }).catch((err) => {
+          if (!track.isLocal) throw err;
         });
       }
 
@@ -487,7 +489,9 @@ export function SkySongLyrics({
       }
       setLyricsData(null);
       if (activeBoxId) {
-        await deleteSavedSongLyrics(activeBoxId, lyricsDocId);
+        await deleteSavedSongLyrics(activeBoxId, lyricsDocId).catch((err) => {
+          if (!track.isLocal) throw err;
+        });
       }
       setActionNotice('সংরক্ষিত লিরিক্স মুছে ফেলা হয়েছে।');
       setTimeout(() => setActionNotice(null), 3000);
@@ -518,6 +522,8 @@ export function SkySongLyrics({
         fallbackTitle: track.title,
         data: updatedData,
         overwrite: true,
+      }).catch((err) => {
+        if (!track.isLocal) throw err;
       });
     }
     setActionNotice('সংশোধিত লিরিক্স সফলভাবে সংরক্ষিত হয়েছে!');
@@ -574,6 +580,8 @@ export function SkySongLyrics({
         fallbackTitle: track.title,
         data: updatedData,
         overwrite: true,
+      }).catch((err) => {
+        if (!track.isLocal) throw err;
       });
     }
 

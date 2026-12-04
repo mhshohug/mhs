@@ -321,7 +321,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Matching media asset ID for cloud songs or deterministic local_song hash ID.",
+          "description": "Matching media asset ID for cloud songs, deterministic local_song hash ID, or sd_ local folder track ID.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -347,7 +347,7 @@
         "sourceType": {
           "type": "string",
           "description": "How lyrics were obtained.",
-          "enum": ["audio", "search"]
+          "enum": ["audio", "search", "manual"]
         },
         "instrumental": {
           "type": "boolean",
