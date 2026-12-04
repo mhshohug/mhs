@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import {
+  AudioLines,
   ChevronDown,
   ChevronUp,
   Cloud,
@@ -39,6 +40,11 @@ import {
   uploadCloudMedia,
 } from '../lib/cloudMediaStore';
 import { removeCachedSongLyrics } from './SkySongLyrics';
+import {
+  MusicVisualizer,
+  unlockVisualizerAudio,
+  VISUALIZER_PRESETS,
+} from './MusicVisualizer';
 import {
   clearSavedLocalFolder,
   getLocalFolderTrackBlob,
@@ -272,6 +278,31 @@ export function AudioPlayer({
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const [localFolderTracks, setLocalFolderTracks] = useState<LocalFolderTrackMeta[]>([]);
 
+  // Audio-reactive music visualizer state (36 presets + off)
+  const [showVisualizerPanel, setShowVisualizerPanel] = useState(false);
+  const [visualizerPresetId, setVisualizerPresetId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const saved = window.localStorage.getItem('vtr_visualizer_preset_v1');
+      return saved && VISUALIZER_PRESETS.some((p) => p.id === saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (visualizerPresetId) {
+        window.localStorage.setItem('vtr_visualizer_preset_v1', visualizerPresetId);
+      } else {
+        window.localStorage.removeItem('vtr_visualizer_preset_v1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [visualizerPresetId]);
+
   useEffect(() => {
     setSongPlaylistKind(isBirthdayMode ? 'birthday' : 'normal');
   }, [isBirthdayMode]);
@@ -373,12 +404,14 @@ export function AudioPlayer({
       lyricsKey: item.id,
     }));
 
-    if (sdTracks.length > 0 || cloudTracks.length > 0) {
-      const merged = [
-        ...sdTracks,
-        ...cloudTracks,
-        ...(folderPlaylist.hasRealFiles ? folderPlaylist.tracks : []),
-      ];
+    if (sdTracks.length > 0) {
+      return { playlist: sdTracks, hasRealFiles: true };
+    }
+
+    if (cloudTracks.length > 0) {
+      const merged = folderPlaylist.hasRealFiles
+        ? [...cloudTracks, ...folderPlaylist.tracks]
+        : cloudTracks;
       return { playlist: merged, hasRealFiles: true };
     }
 
@@ -1007,15 +1040,49 @@ export function AudioPlayer({
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
+  const activeVisualizerPreset = useMemo(
+    () => VISUALIZER_PRESETS.find((p) => p.id === visualizerPresetId) || null,
+    [visualizerPresetId]
+  );
+
+  const visualizerPlayback = useMemo<AudioPlaybackSync>(() => {
+    const audio = audioElRef.current;
+    const realDur =
+      hasRealFiles && audio && Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : currentTrack?.durationSec || 0;
+    const curSec =
+      hasRealFiles && audio && Number.isFinite(audio.currentTime)
+        ? audio.currentTime
+        : elapsedSec;
+    return {
+      track: currentTrack || null,
+      currentTimeSec: curSec,
+      durationSec: realDur,
+      isPlaying: Boolean(isPlaying && !suspendedByVoiceChat),
+      hasRealFiles,
+      bufferedPct,
+      isFullyLoaded,
+    };
+  }, [currentTrack, hasRealFiles, elapsedSec, isPlaying, suspendedByVoiceChat, bufferedPct, isFullyLoaded]);
+
   return (
-    <aside
-      aria-label="গানের প্লেয়ার"
-      className={
-        suspendedByVoiceChat
-          ? 'hidden'
-          : 'fixed bottom-2.5 right-2.5 z-40 flex max-w-[calc(100vw-20px)] flex-col items-end gap-2 sm:bottom-4 sm:right-4'
-      }
-    >
+    <>
+      <MusicVisualizer
+        presetId={visualizerPresetId}
+        playback={visualizerPlayback}
+        audioElRef={audioElRef}
+        suspended={suspendedByVoiceChat}
+      />
+
+      <aside
+        aria-label="গানের প্লেয়ার"
+        className={
+          suspendedByVoiceChat
+            ? 'hidden'
+            : 'fixed bottom-2.5 right-2.5 z-40 flex max-w-[calc(100vw-20px)] flex-col items-end gap-2 sm:bottom-4 sm:right-4'
+        }
+      >
       <input
         ref={sdFolderInputRef}
         type="file"
@@ -1028,6 +1095,7 @@ export function AudioPlayer({
       />
       <audio
         ref={audioElRef}
+        crossOrigin="anonymous"
         onEnded={handleNext}
         onTimeUpdate={() => emitPlaybackSync()}
         onLoadedMetadata={() => {
@@ -1418,11 +1486,74 @@ export function AudioPlayer({
         </div>
       )}
 
-      <div className="flex h-10 items-center gap-1.5 rounded-xl border border-white/12 bg-[#080c16]/88 px-2 shadow-xl backdrop-blur-md">
+      {showVisualizerPanel && (
+        <div className="w-76 max-w-[calc(100vw-20px)] rounded-xl border border-white/12 bg-[#080c16]/95 p-2.5 shadow-2xl backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-fuchsia-200/95">
+                মিউজিক ভিজুলাইজার ({VISUALIZER_PRESETS.length}টি)
+              </p>
+              <p className="truncate text-[10.5px] text-slate-400">
+                {activeVisualizerPreset ? `চালু: ${activeVisualizerPreset.name}` : 'বর্তমানে বন্ধ আছে'}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {visualizerPresetId && (
+                <button
+                  type="button"
+                  onClick={() => setVisualizerPresetId(null)}
+                  className="rounded-lg border border-rose-400/30 bg-rose-500/15 px-2 py-1 text-[10.5px] font-medium text-rose-200 transition-colors hover:bg-rose-500/25"
+                >
+                  বন্ধ করুন
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowVisualizerPanel(false)}
+                className="rounded-md p-1 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                aria-label="ভিজুলাইজার মেনু বন্ধ করুন"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid max-h-52 grid-cols-3 gap-1 overflow-y-auto pr-0.5">
+            {VISUALIZER_PRESETS.map((preset) => {
+              const selected = preset.id === visualizerPresetId;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    unlockVisualizerAudio(audioElRef.current);
+                    setVisualizerPresetId(selected ? null : preset.id);
+                  }}
+                  className={`flex items-center gap-1.5 rounded-lg border px-1.5 py-1.5 text-left text-[10.5px] transition-colors ${
+                    selected
+                      ? 'border-fuchsia-300/60 bg-fuchsia-500/22 font-medium text-white'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <svg viewBox="0 0 10 10" className="h-2 w-2 shrink-0" aria-hidden="true">
+                    <circle cx="5" cy="5" r="4.5" fill={preset.accent} />
+                  </svg>
+                  <span className="truncate">{preset.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="flex h-9 items-center gap-1 rounded-xl border border-white/12 bg-[#080c16]/88 px-1.5 shadow-xl backdrop-blur-md">
         <button
           type="button"
-          onClick={() => setIsExpanded((v) => !v)}
-          className="flex min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 text-left transition-colors hover:bg-white/5"
+          onClick={() => {
+            setIsExpanded((v) => !v);
+            setShowVisualizerPanel(false);
+          }}
+          className="flex min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-white/5"
         >
           <span
             className="relative flex shrink-0 items-center justify-center"
@@ -1450,9 +1581,11 @@ export function AudioPlayer({
               />
             )}
           </span>
-          <div className="min-w-0 max-w-[82px] sm:max-w-[140px]">
-            <p className="truncate text-[11px] font-medium text-slate-100">{currentTrack?.title || 'গান'}</p>
-            <p className="font-mono-tabular truncate text-[10px] text-slate-400">
+          <div className="min-w-0 max-w-[58px] sm:max-w-[114px]">
+            <p className="truncate text-[10.5px] font-medium leading-tight text-slate-100">
+              {currentTrack?.title || 'গান'}
+            </p>
+            <p className="font-mono-tabular truncate text-[9.5px] leading-tight text-slate-400">
               {formatTime(elapsedSec)} · {isBirthdayMode ? 'জন্মদিন' : 'স্বাভাবিক'}
             </p>
           </div>
@@ -1463,69 +1596,102 @@ export function AudioPlayer({
           />
         </button>
 
-        {!isBirthdayMode && !isWeatherMode && (
-          <div className="flex items-center gap-1 border-l border-white/10 pl-1">
-            <button
-              type="button"
-              onClick={toggleRain}
-              title={!rainMuted ? 'বৃষ্টি বন্ধ করুন' : 'বৃষ্টি চালু করুন'}
-              aria-label={!rainMuted ? 'বৃষ্টি বন্ধ করুন' : 'বৃষ্টি চালু করুন'}
-              aria-pressed={!rainMuted}
-              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
-                !rainMuted
-                  ? 'bg-sky-500/20 text-sky-300 hover:bg-sky-500/30'
-                  : 'text-slate-500 hover:bg-white/10 hover:text-slate-300'
-              }`}
-            >
-              <CloudRain className="h-3.5 w-3.5" />
-            </button>
+        <div className="flex items-center gap-0.5 border-l border-white/10 pl-1">
+          {!isBirthdayMode && !isWeatherMode && (
+            <>
+              <button
+                type="button"
+                onClick={toggleRain}
+                title={!rainMuted ? 'বৃষ্টি বন্ধ করুন' : 'বৃষ্টি চালু করুন'}
+                aria-label={!rainMuted ? 'বৃষ্টি বন্ধ করুন' : 'বৃষ্টি চালু করুন'}
+                aria-pressed={!rainMuted}
+                className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+                  !rainMuted
+                    ? 'bg-sky-500/20 text-sky-300 hover:bg-sky-500/30'
+                    : 'text-slate-500 hover:bg-white/10 hover:text-slate-300'
+                }`}
+              >
+                <CloudRain className="h-3.5 w-3.5" />
+              </button>
 
-            <button
-              type="button"
-              onClick={toggleThunder}
-              title={!thunderMuted ? 'মেঘের গর্জন বন্ধ করুন' : 'মেঘের গর্জন চালু করুন'}
-              aria-label={!thunderMuted ? 'মেঘের গর্জন বন্ধ করুন' : 'মেঘের গর্জন চালু করুন'}
-              aria-pressed={!thunderMuted}
-              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
-                !thunderMuted
-                  ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-                  : 'text-slate-500 hover:bg-white/10 hover:text-slate-300'
-              }`}
-            >
-              <CloudLightning className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={toggleThunder}
+                title={!thunderMuted ? 'মেঘের গর্জন বন্ধ করুন' : 'মেঘের গর্জন চালু করুন'}
+                aria-label={!thunderMuted ? 'মেঘের গর্জন বন্ধ করুন' : 'মেঘের গর্জন চালু করুন'}
+                aria-pressed={!thunderMuted}
+                className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+                  !thunderMuted
+                    ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                    : 'text-slate-500 hover:bg-white/10 hover:text-slate-300'
+                }`}
+              >
+                <CloudLightning className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              unlockVisualizerAudio(audioElRef.current);
+              setShowVisualizerPanel((v) => !v);
+              setIsExpanded(false);
+            }}
+            title={
+              activeVisualizerPreset
+                ? `ভিজুলাইজার: ${activeVisualizerPreset.name}`
+                : 'মিউজিক ভিজুলাইজার (৩৬টি প্রিসেট)'
+            }
+            aria-label="মিউজিক ভিজুলাইজার"
+            aria-pressed={Boolean(visualizerPresetId)}
+            className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+              visualizerPresetId
+                ? 'bg-fuchsia-500/22 text-fuchsia-300 hover:bg-fuchsia-500/32'
+                : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+            }`}
+          >
+            <AudioLines className="h-3.5 w-3.5" />
+          </button>
+        </div>
 
         <div className="flex items-center gap-0.5 border-l border-white/10 pl-1">
           <button
             type="button"
             onClick={handlePrev}
             aria-label="আগের গান"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+            className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white sm:h-7 sm:w-7"
           >
-            <SkipBack className="h-3.5 w-3.5" />
+            <SkipBack className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           </button>
 
           <button
             type="button"
-            onClick={() => setIsPlaying((p) => !p)}
+            onClick={() => {
+              if (visualizerPresetId) unlockVisualizerAudio(audioElRef.current);
+              setIsPlaying((p) => !p);
+            }}
             aria-label={isPlaying ? 'গান পুশ করুন' : 'গান প্লে করুন'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-950 transition-colors hover:bg-white"
+            className="flex h-6 w-6 items-center justify-center rounded-lg bg-slate-100 text-slate-950 transition-colors hover:bg-white sm:h-7 sm:w-7"
           >
-            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 translate-x-[0.5px]" />}
+            {isPlaying ? (
+              <Pause className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+            ) : (
+              <Play className="h-3 w-3 translate-x-[0.5px] sm:h-3.5 sm:w-3.5" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={handleNext}
             aria-label="পরের গান"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+            className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white sm:h-7 sm:w-7"
           >
-            <SkipForward className="h-3.5 w-3.5" />
+            <SkipForward className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           </button>
         </div>
       </div>
     </aside>
+    </>
   );
 }
