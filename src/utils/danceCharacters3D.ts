@@ -1487,11 +1487,13 @@ function buildCleanSeamlessJeansGeo(
     const splitBlend = sv * sv * (3 - 2 * sv);
 
     const hipCurve = Math.sin(Math.min(1, v / 0.88) * Math.PI * 0.5);
-    const gluteCurve = Math.sin(Math.min(1, v / 0.92) * Math.PI * 0.5);
+    // Natural anatomical gluteal curve: back pelvis (cosP < 0) flares out gracefully into sculpted glutes!
+    const gluteCurve = Math.sin(Math.min(1, v / 0.85) * Math.PI * 0.5);
 
     const wRx = isGirl ? 0.0530 + hipCurve * 0.0195 : 0.0640 + hipCurve * 0.0120;
     const wRzF = isGirl ? 0.0360 + hipCurve * 0.0045 : 0.0410 + hipCurve * 0.0025;
-    const wRzB = isGirl ? 0.0380 + gluteCurve * 0.0075 : 0.0430 + gluteCurve * 0.0040;
+    // Enhanced back glute depth so hips and glutes read unmistakably full and natural (no flat waist pinched look)
+    const wRzB = isGirl ? 0.0410 + gluteCurve * 0.0220 : 0.0460 + gluteCurve * 0.0120;
 
     for (let ir = 0; ir <= trunkSegsR; ir++) {
       const u = ir / trunkSegsR;
@@ -2972,10 +2974,10 @@ function createDancerRig3D(role: 'boy' | 'girl', maxAnisotropy: number): DancerR
   buckle.position.set(0, wY - 0.0070, wRzF + 0.0022);
   pelvisGroup.add(buckle);
 
-  // Clean Seamless 5-Bone Jeans with realistic human hip-socket spacing
+  // Clean Seamless 5-Bone Jeans with proportional human length (shorter balanced legs & arms)
   const hipW = isGirl ? 0.0415 : 0.0435;
-  const legL1 = 0.24;
-  const legL2 = 0.23;
+  const legL1 = 0.205;
+  const legL2 = 0.195;
 
   const bPelvis = new THREE.Bone();
   bPelvis.position.set(0, 0, 0);

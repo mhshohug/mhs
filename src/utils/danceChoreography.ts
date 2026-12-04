@@ -636,8 +636,8 @@ function solveKneeIK(hip: Vec3, ankle: Vec3, facingYaw: number, sideSign: number
   const dz = ankle.z - hip.z;
   const distRaw = Math.hypot(dx, dy, dz);
   // Match exact anatomical leg segments (legL1=0.24, legL2=0.23 -> 0.47m) in danceCharacters3D!
-  const L1 = 0.24;
-  const L2 = 0.23;
+  const L1 = 0.205;
+  const L2 = 0.195;
   const d = Math.max(0.14, Math.min(L1 + L2 - 0.004, distRaw));
 
   const ux = dx / (distRaw || 1);
@@ -732,8 +732,8 @@ function clampArmRig(
     isGirl: boolean;
   }
 ): { elbow: Vec3; wrist: Vec3 } {
-  const L1 = 0.175;
-  const L2 = 0.165;
+  const L1 = 0.145;
+  const L2 = 0.135;
 
   const outwardFallback: Vec3 = selfBody
     ? rotateY({ x: selfBody.sideSign * 0.64, y: 0.02, z: 0.76 }, selfBody.facingYaw)
@@ -2150,8 +2150,8 @@ function solveArmIKTarget(
   curWrist: Vec3,
   facingYaw = 0
 ): { elbow: Vec3; wrist: Vec3 } {
-  const L1 = 0.175;
-  const L2 = 0.165;
+  const L1 = 0.145;
+  const L2 = 0.135;
   const blendedW: Vec3 = {
     x: curWrist.x + (targetWrist.x - curWrist.x) * blend,
     y: curWrist.y + (targetWrist.y - curWrist.y) * blend,
