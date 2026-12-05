@@ -398,13 +398,7 @@ export function DanceStageOverlay({
       const pb = playbackRef.current;
       const activePlan = planRef.current;
       const isActivelyDancing = pb.isPlaying && Boolean(activePlan);
-      const minFrameMs = !isActivelyDancing ? 48 : isMobileDevice && !isSoftGl ? 23 : 0;
-
-      if (minFrameMs > 0 && lastRenderMs > 0 && nowMs - lastRenderMs < minFrameMs) {
-        scheduleNext();
-        return;
-      }
-      lastRenderMs = nowMs;
+      const lastRenderMs = nowMs;
 
       const dt = Math.min(0.06, Math.max(0.001, (nowMs - lastPerfMs) / 1000));
       lastPerfMs = nowMs;

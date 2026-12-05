@@ -441,41 +441,41 @@ function createMovieFaceTexture(isGirl: boolean): THREE.CanvasTexture {
   addSoftRadial(544, mouthY + 1, 9, 6, 'rgba(120, 56, 42, 0.18)');
 
   if (isGirl) {
-    const upperGrad = ctx.createLinearGradient(0, mouthY - 8, 0, mouthY + 2);
-    upperGrad.addColorStop(0, '#cc616b');
-    upperGrad.addColorStop(1, '#aa404d');
+    const upperGrad = ctx.createLinearGradient(0, mouthY - 9, 0, mouthY + 2);
+    upperGrad.addColorStop(0, '#d95360');
+    upperGrad.addColorStop(1, '#b83242');
     ctx.fillStyle = upperGrad;
     ctx.beginPath();
-    ctx.moveTo(486, mouthY);
-    ctx.quadraticCurveTo(498, mouthY - 8.5, 506, mouthY - 6.5);
-    ctx.quadraticCurveTo(512, mouthY - 3.5, 518, mouthY - 6.5);
-    ctx.quadraticCurveTo(526, mouthY - 8.5, 538, mouthY);
-    ctx.quadraticCurveTo(512, mouthY + 2.8, 486, mouthY);
+    ctx.moveTo(470, mouthY);
+    ctx.quadraticCurveTo(490, mouthY - 10.5, 503, mouthY - 7.8);
+    ctx.quadraticCurveTo(512, mouthY - 4.5, 521, mouthY - 7.8);
+    ctx.quadraticCurveTo(534, mouthY - 10.5, 554, mouthY);
+    ctx.quadraticCurveTo(512, mouthY + 3.5, 470, mouthY);
     ctx.closePath();
     ctx.fill();
 
-    const lowerGrad = ctx.createLinearGradient(0, mouthY, 0, mouthY + 13);
-    lowerGrad.addColorStop(0, '#bd4e5a');
-    lowerGrad.addColorStop(0.55, '#d8727b');
-    lowerGrad.addColorStop(1, 'rgba(222, 134, 130, 0.16)');
+    const lowerGrad = ctx.createLinearGradient(0, mouthY, 0, mouthY + 16);
+    lowerGrad.addColorStop(0, '#b83242');
+    lowerGrad.addColorStop(0.50, '#e06b78');
+    lowerGrad.addColorStop(1, 'rgba(235, 150, 145, 0.22)');
     ctx.fillStyle = lowerGrad;
     ctx.beginPath();
-    ctx.moveTo(488, mouthY + 0.5);
-    ctx.quadraticCurveTo(512, mouthY + 13.5, 536, mouthY + 0.5);
-    ctx.quadraticCurveTo(512, mouthY + 3.2, 488, mouthY + 0.5);
+    ctx.moveTo(472, mouthY + 0.5);
+    ctx.quadraticCurveTo(512, mouthY + 16.5, 552, mouthY + 0.5);
+    ctx.quadraticCurveTo(512, mouthY + 3.8, 472, mouthY + 0.5);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(104, 38, 46, 0.62)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(92, 24, 34, 0.72)';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(486, mouthY);
-    ctx.quadraticCurveTo(512, mouthY + 3.4, 538, mouthY);
+    ctx.moveTo(470, mouthY);
+    ctx.quadraticCurveTo(512, mouthY + 4.2, 554, mouthY);
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255, 228, 226, 0.34)';
+    ctx.fillStyle = 'rgba(255, 240, 238, 0.58)';
     ctx.beginPath();
-    ctx.ellipse(512, mouthY + 6.5, 8.5, 1.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(512, mouthY + 6.8, 9.5, 2.2, 0, 0, Math.PI * 2);
     ctx.fill();
   } else {
     const mGrad = ctx.createLinearGradient(0, mouthY - 6, 0, mouthY + 10);
@@ -616,11 +616,12 @@ function createRealisticHairMaps(isGirl: boolean): {
   rghC.height = sz;
   const rCtx = rghC.getContext('2d')!;
 
-  // Rich natural dark espresso-chestnut base
+  // Rich natural silky multi-tonal chestnut and golden-brown highlights base
   const baseGrad = ctx.createLinearGradient(0, 0, 0, sz);
-  baseGrad.addColorStop(0, '#140e10');
-  baseGrad.addColorStop(0.50, '#221818');
-  baseGrad.addColorStop(1, '#31211e');
+  baseGrad.addColorStop(0, '#221412');
+  baseGrad.addColorStop(0.40, '#36211a');
+  baseGrad.addColorStop(0.75, '#523428');
+  baseGrad.addColorStop(1, '#6b4737');
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, sz, sz);
 
@@ -630,19 +631,19 @@ function createRealisticHairMaps(isGirl: boolean): {
   rCtx.fillStyle = isGirl ? '#b6b6b6' : '#c8c8c8';
   rCtx.fillRect(0, 0, sz, sz);
 
-  // Alpha solid at roots (v < 0.66), feathering into delicate separated natural strands at tips
+  // Alpha soft feathering into delicate separated natural hair strands at tips
   aCtx.fillStyle = '#000000';
   aCtx.fillRect(0, 0, sz, sz);
-  const rootSolid = aCtx.createLinearGradient(0, 0, 0, sz * 0.68);
+  const rootSolid = aCtx.createLinearGradient(0, 0, 0, sz * 0.78);
   rootSolid.addColorStop(0, '#ffffff');
-  rootSolid.addColorStop(0.72, '#ffffff');
-  rootSolid.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  rootSolid.addColorStop(0.65, '#ffffff');
+  rootSolid.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
   aCtx.fillStyle = rootSolid;
-  aCtx.fillRect(0, 0, sz, sz * 0.68);
+  aCtx.fillRect(0, 0, sz, sz * 0.78);
 
-  // Paint 1,500 ultra-fine wavy hair fibers across Color, Bump, Roughness & Alpha for genuine non-plastic hair!
-  const tones = ['#0b0709', '#191012', '#2b1c19', '#3e2921', '#53382c', '#6a4939'];
-  for (let i = 0; i < 1500; i++) {
+  // Paint 2,200 ultra-fine wavy hair fibers across Color, Bump, Roughness & Alpha for genuine silky non-plastic hair!
+  const tones = ['#1a0f0d', '#2b1a15', '#3d261e', '#523428', '#694635', '#825944', '#9d6d53'];
+  for (let i = 0; i < 2200; i++) {
     const x0 = seededNoise(i * 2.13) * sz;
     const wave = (seededNoise(i * 5.71) - 0.5) * 16;
     const x1 = x0 + wave;
@@ -1401,25 +1402,25 @@ function buildCleanSeamlessJeansGeo(
     skinWeights.push(w0 / sum, w1 / sum, w2 / sum, 0);
   };
 
-  // Natural mid-rise jeans with realistic human crotch height (ZERO saggy diaper flap or upper-thigh shelf!)
+  // Natural mid-rise jeans with realistic human crotch height & zero hip/glute shelf
   const yWaist = 0.080;
-  const yCrotch = isGirl ? -0.028 : -0.026;
+  const yCrotch = isGirl ? -0.022 : -0.020;
 
   const calcWeights = (x: number, y: number, side: -1 | 0 | 1): [number, number, number, number, number, number] => {
     const hipY = -0.016;
     const kneeY = hipY - legL1;
 
-    // Waistband & upper pelvic crest follow bPelvis, then smoothly blend across hip joint into legs
-    if (y >= 0.018) {
+    // Waistband & upper pelvic crest follow bPelvis, then blend cleanly over tight 4.8cm hip zone
+    if (y >= 0.014) {
       return [0, 1, 3, 1, 0, 0];
     }
 
-    const rawHip = (0.018 - y) / 0.062;
+    const rawHip = (0.014 - y) / 0.048;
     const ch = Math.max(0, Math.min(1, rawHip));
     const wLeg = ch * ch * (3 - 2 * ch);
     const wPelvis = 1 - wLeg;
 
-    if (side === 0 || (y > yCrotch - 0.006 && Math.abs(x) < 0.005)) {
+    if (side === 0 || (y > yCrotch - 0.005 && Math.abs(x) < 0.005)) {
       const sideBias = Math.max(-1, Math.min(1, x / 0.005));
       const wR = wLeg * (0.5 + sideBias * 0.5);
       const wL = wLeg - wR;
@@ -1429,7 +1430,8 @@ function buildCleanSeamlessJeansGeo(
     const thighIdx = side < 0 ? 1 : 3;
     const calfIdx = side < 0 ? 2 : 4;
 
-    const rawKnee = (kneeY + 0.056 - y) / 0.112;
+    // Tight 4.4cm knee blend so knee bends crisply like a real anatomical hinge (zero melting rubber!)
+    const rawKnee = (kneeY + 0.022 - y) / 0.044;
     const ck = Math.max(0, Math.min(1, rawKnee));
     const wCalf = ck * ck * (3 - 2 * ck);
     const wThigh = 1 - wCalf;
@@ -1440,12 +1442,10 @@ function buildCleanSeamlessJeansGeo(
   const halfR = 24;
   const trunkSegsR = halfR * 2; // 48 -> 0..24 Right loop, 24..48 Left loop
   const trunkSegsY = 22;
-  // Exact human hip-to-thigh outer boundary match:
-  // Girl: hipW=0.0415 + thighRxTop=0.0310 => 0.0725m half-width (14.5cm hips, narrower than 15.6cm shoulders!)
-  // Boy:  hipW=0.0435 + thighRxTop=0.0325 => 0.0760m half-width (15.2cm hips, athletic taper under 21.2cm shoulders!)
-  const thighRxTop = isGirl ? 0.0310 : 0.0325;
-  const thighRzFront = isGirl ? 0.0405 : 0.0435;
-  const thighRzBack = isGirl ? 0.0455 : 0.0470;
+  // Smooth, proportional hip-to-thigh outer boundary (NO outward saddlebag flare, NO shelf under butt/front hip)
+  const thighRxTop = 0.0290;
+  const thighRzFront = isGirl ? 0.0370 : 0.0400;
+  const thighRzBack = isGirl ? 0.0445 : 0.0440;
 
   const evalSplitRing = (ir: number): { x: number; z: number; side: -1 | 0 | 1 } => {
     if (ir === 0 || ir === halfR || ir === trunkSegsR) {
@@ -1477,23 +1477,22 @@ function buildCleanSeamlessJeansGeo(
     };
   };
 
-  // 1) Continuous Watertight Pelvic Trunk (natural human contour: waist -> gentle hip -> clean bifurcation)
+  // 1) Continuous Watertight Pelvic Trunk (waist -> smooth subtle hip -> seamless C1 continuation into thighs)
   for (let iy = 0; iy <= trunkSegsY; iy++) {
     const v = iy / trunkSegsY;
     const y = yWaist + v * (yCrotch - yWaist);
 
-    // Bifurcate cleanly in lower pelvic zone (v = 0.54 -> 1.0) so front fly & hips stay crisp & natural
     const sv = Math.max(0, (v - 0.54) / 0.46);
     const splitBlend = sv * sv * (3 - 2 * sv);
 
-    const hipCurve = Math.sin(Math.min(1, v / 0.88) * Math.PI * 0.5);
-    // Natural anatomical gluteal curve: back pelvis (cosP < 0) flares out gracefully into sculpted glutes!
-    const gluteCurve = Math.sin(Math.min(1, v / 0.85) * Math.PI * 0.5);
+    const hipCurve = Math.sin(Math.min(1, v / 0.90) * Math.PI * 0.5);
+    const wRx = isGirl ? 0.0530 + hipCurve * (hipW + thighRxTop - 0.0530) : 0.0640 + hipCurve * (hipW + thighRxTop - 0.0640);
 
-    const wRx = isGirl ? 0.0530 + hipCurve * 0.0195 : 0.0640 + hipCurve * 0.0120;
-    const wRzF = isGirl ? 0.0360 + hipCurve * 0.0045 : 0.0410 + hipCurve * 0.0025;
-    // Enhanced back glute depth so hips and glutes read unmistakably full and natural (no flat waist pinched look)
-    const wRzB = isGirl ? 0.0410 + gluteCurve * 0.0220 : 0.0460 + gluteCurve * 0.0120;
+    // Smooth front profile & beautifully sculpted full gluteal curve tapering smoothly into thighs
+    const wRzF = (isGirl ? 0.0360 : 0.0405) * (1 - v) + thighRzFront * v;
+    const gluteCurve = Math.sin(Math.min(1, Math.max(0, (v - 0.15) / 0.70)) * Math.PI);
+    const gluteDepth = isGirl ? 0.0210 : 0.0150;
+    const baseRzB = (isGirl ? 0.0430 : 0.0460) * (1 - v) + thighRzBack * v;
 
     for (let ir = 0; ir <= trunkSegsR; ir++) {
       const u = ir / trunkSegsR;
@@ -1501,6 +1500,7 @@ function buildCleanSeamlessJeansGeo(
       const sinP = Math.sin(phi);
       const cosP = Math.cos(phi);
 
+      const wRzB = baseRzB + (cosP < 0 ? gluteCurve * gluteDepth * Math.abs(cosP) : 0);
       const eX = sinP * wRx;
       const eZ = cosP * (cosP >= 0 ? wRzF : wRzB);
       const sp = evalSplitRing(ir);
@@ -1523,49 +1523,71 @@ function buildCleanSeamlessJeansGeo(
     }
   }
 
-  // 2) Proportional natural human legs continuing seamlessly from yCrotch down inside shoe collars
-  const legSegsY = 32;
-  const yAnkle = -0.016 - legL1 - legL2 - 0.002;
+  // 2) Proportional natural human legs continuing seamlessly from yCrotch down to ankle-length jeans hem
+  // (Leaving clean 2.2cm sculpted bare ankle above sneaker collar!)
+  const legSegsY = 34;
+  const yJeansHem = -0.016 - legL1 - legL2 + 0.022;
+  const rxKnee = isGirl ? 0.0235 : 0.0252;
+  const rzKnee = isGirl ? 0.0265 : 0.0282;
+  const rxHem = isGirl ? 0.0195 : 0.0218;
+  const rzHem = isGirl ? 0.0210 : 0.0232;
+
   for (const side of [-1, 1] as const) {
     const baseVIdx = verts.length / 3;
     const centerX = side * hipW;
 
     for (let iy = 0; iy <= legSegsY; iy++) {
       const v = iy / legSegsY;
-      const y = yCrotch + v * (yAnkle - yCrotch);
-      // Fast 3.5cm crotch snap so inner thigh clears cleanly without a thick crotch shelf!
-      const topSnap = Math.max(0, 1 - v / 0.085);
-      const sTop = topSnap * topSnap * (3 - 2 * topSnap);
+      const y = yCrotch + v * (yJeansHem - yCrotch);
 
-      let rxTarget: number;
-      let rzTarget: number;
-      if (isGirl) {
-        // Real human slender-healthy leg: 0.0310 upper thigh -> 0.0260 knee -> 0.0262 calf -> 0.0215 ankle
-        rxTarget =
-          v < 0.46
-            ? thighRxTop - (v / 0.46) * 0.0050
-            : v < 0.72
-              ? 0.0260 + Math.sin(((v - 0.46) / 0.26) * Math.PI) * 0.0010
-              : 0.0260 - ((v - 0.72) / 0.28) * 0.0040;
-        if (v > 0.94) rxTarget -= ((v - 0.94) / 0.06) * 0.0015;
-        rzTarget = rxTarget * 1.12;
+      // Continuous monotonic thigh-to-knee taper (v = 0..0.52) with ZERO top step or bulge!
+      let rxOuter: number;
+      let rzFront: number;
+      let rzBack: number;
+
+      if (v <= 0.52) {
+        const t = v / 0.52;
+        rxOuter = thighRxTop + (rxKnee - thighRxTop) * t;
+        rzFront = thighRzFront + (rzKnee - thighRzFront) * t;
+        rzBack = thighRzBack + (rzKnee - thighRzBack) * t;
       } else {
-        // Real athletic male leg: 0.0325 upper thigh -> 0.0282 knee -> 0.0278 calf -> 0.0235 ankle
-        rxTarget = thighRxTop - v * 0.0085;
-        if (v > 0.94) rxTarget -= ((v - 0.94) / 0.06) * 0.0015;
-        rzTarget = rxTarget * 1.12;
+        const t = (v - 0.52) / 0.48;
+        const calfSw = Math.sin(Math.min(1, t / 0.72) * Math.PI) * (isGirl ? 0.0016 : 0.0018);
+        rxOuter = rxKnee + (rxHem - rxKnee) * t + calfSw * 0.65;
+        rzFront = rzKnee + (rzHem - rzKnee) * t;
+        rzBack = rzKnee + (rzHem - rzKnee) * t + calfSw * 1.35;
       }
 
+      // Anatomical knee cap / joint protrusion at v = 0.52
+      const kneeCurve = Math.sin(Math.min(1, Math.max(0, 1 - Math.abs(v - 0.52) / 0.15)) * Math.PI * 0.5);
+      rzFront += kneeCurve * (isGirl ? 0.009 : 0.012);
+
+      // Crisp subtle jeans cuff lip at bottom hem
+      const hemFlare = v > 0.96 ? ((v - 0.96) / 0.04) * 0.0014 : 0;
+      rxOuter += hemFlare;
+      rzFront += hemFlare;
+      rzBack += hemFlare;
+
+      // Inner thigh clears smoothly over top 32% of leg so inner seam never forms a shelf
+      const innerT = Math.min(1, v / 0.32);
+      const sInner = innerT * innerT * (3 - 2 * innerT);
+      const rxInner = hipW * (1 - sInner) + rxOuter * sInner;
+
       for (let j = 0; j <= halfR; j++) {
-        const irRing = side > 0 ? j : halfR + j;
-        const sp = evalSplitRing(irRing);
+        const theta =
+          side > 0
+            ? (j / halfR) * Math.PI * 2 - Math.PI * 0.5
+            : (j / halfR) * Math.PI * 2 + Math.PI * 0.5;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
 
-        const theta = side > 0 ? (j / halfR) * Math.PI * 2 - Math.PI * 0.5 : (j / halfR) * Math.PI * 2 + Math.PI * 0.5;
-        const cx = centerX + Math.sin(theta) * rxTarget;
-        const cz = Math.cos(theta) * rzTarget;
+        const isOuter = side > 0 ? sinT >= 0 : sinT <= 0;
+        const rxLocal = isOuter ? rxOuter : rxInner;
+        const rzLocal = cosT >= 0 ? rzFront : rzBack;
 
-        const x = sp.x * sTop + cx * (1 - sTop);
-        const z = sp.z * sTop + cz * (1 - sTop);
+        // Keep exact seam midpoint (j=0 and j=halfR) at x=0 when v===0
+        const x = v === 0 && (j === 0 || j === halfR) ? 0 : centerX + sinT * rxLocal;
+        const z = v === 0 && (j === 0 || j === halfR) ? 0 : cosT * rzLocal;
 
         const [i0, i1, i2, w0, w1, w2] = calcWeights(x, y, side);
         pushVert(x, y, z, j / halfR, 0.72 - v * 0.72, i0, i1, i2, w0, w1, w2);
@@ -1604,6 +1626,71 @@ function buildCleanSeamlessJeansGeo(
     normAttr.setXYZ(idxB, nx / nLen, ny / nLen, nz / nLen);
   }
   normAttr.needsUpdate = true;
+  return geo;
+}
+
+/**
+ * Visible Sculpted Anatomical Bare Ankles (protruding cleanly from jeans hem down into sneaker collar!)
+ */
+function buildBareAnkleGeo(
+  hipW: number,
+  legL1: number,
+  legL2: number,
+  isGirl: boolean
+): THREE.BufferGeometry {
+  const verts: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const skinIndices: number[] = [];
+  const skinWeights: number[] = [];
+
+  const yTop = -0.016 - legL1 - legL2 + 0.028;
+  const yBot = -0.016 - legL1 - legL2 - 0.008;
+  const segsY = 10;
+  const segsR = 20;
+
+  for (const side of [-1, 1] as const) {
+    const baseVIdx = verts.length / 3;
+    const cx = side * hipW;
+    const calfIdx = side < 0 ? 2 : 4;
+
+    for (let iy = 0; iy <= segsY; iy++) {
+      const v = iy / segsY;
+      const y = yTop + v * (yBot - yTop);
+      // Subtle ankle bone (malleolus) contour around v = 0.65
+      const boneBump = Math.exp(-Math.pow((v - 0.65) / 0.22, 2)) * 0.0014;
+      const baseR = isGirl ? 0.0152 : 0.0172;
+      const rx = baseR + boneBump;
+      const rz = baseR * 1.12;
+
+      for (let ir = 0; ir <= segsR; ir++) {
+        const u = ir / segsR;
+        const phi = u * Math.PI * 2;
+        verts.push(cx + Math.sin(phi) * rx, y, Math.cos(phi) * rz);
+        uvs.push(u, 1 - v);
+        skinIndices.push(calfIdx, 0, 0, 0);
+        skinWeights.push(1, 0, 0, 0);
+      }
+    }
+
+    for (let iy = 0; iy < segsY; iy++) {
+      for (let ir = 0; ir < segsR; ir++) {
+        const a = baseVIdx + iy * (segsR + 1) + ir;
+        const b = a + (segsR + 1);
+        const c = b + 1;
+        const d = a + 1;
+        indices.push(a, d, b, d, c, b);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
   return geo;
 }
 
@@ -2069,12 +2156,12 @@ function buildMovieHeadGeo(isGirl: boolean, headR: number): THREE.SphereGeometry
     }
 
     // Subtle Sculpted Upper/Lower Lip Volume aligned 1:1 with UV mouthY
-    if (z > 0.52 && y < -0.22 && y > -0.44 && Math.abs(x) < 0.22) {
-      const lx = x / (isGirl ? 0.125 : 0.138);
-      const lyUpper = (y - (-0.312)) / 0.028;
-      const lyLower = (y - (-0.358)) / 0.034;
-      const upperPillow = Math.exp(-(lx * lx + lyUpper * lyUpper)) * (isGirl ? 0.048 : 0.040);
-      const lowerPillow = Math.exp(-(lx * lx * 1.15 + lyLower * lyLower)) * (isGirl ? 0.052 : 0.042);
+    if (z > 0.52 && y < -0.22 && y > -0.44 && Math.abs(x) < 0.28) {
+      const lx = x / (isGirl ? 0.155 : 0.168);
+      const lyUpper = (y - (-0.312)) / 0.034;
+      const lyLower = (y - (-0.358)) / 0.040;
+      const upperPillow = Math.exp(-(lx * lx + lyUpper * lyUpper)) * (isGirl ? 0.062 : 0.052);
+      const lowerPillow = Math.exp(-(lx * lx * 1.15 + lyLower * lyLower)) * (isGirl ? 0.068 : 0.056);
       z += upperPillow + lowerPillow;
     }
 
@@ -2085,8 +2172,8 @@ function buildMovieHeadGeo(isGirl: boolean, headR: number): THREE.SphereGeometry
 }
 
 function buildHairCapGeo(isGirl: boolean, headR: number): THREE.BufferGeometry {
-  const segsU = 48;
-  const segsV = 22;
+  const segsU = 96;
+  const segsV = 36;
   const verts: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -2113,9 +2200,8 @@ function buildHairCapGeo(isGirl: boolean, headR: number): THREE.BufferGeometry {
       const sinT = Math.sin(theta);
       const cosT = Math.cos(theta);
 
-      const partDip = isGirl ? Math.exp(-Math.pow(sinP / 0.14, 2)) * Math.sin(v * Math.PI) * 0.0025 : 0;
       const x = sinT * sinP * shellR * (isGirl ? 0.890 : 0.870);
-      const y = (cosT * shellR * (isGirl ? 1.050 : 1.080)) - partDip;
+      const y = cosT * shellR * (isGirl ? 1.050 : 1.080);
       const z = sinT * cosP * shellR * (cosP < 0 ? 0.94 : 0.91);
 
       verts.push(x, y, z);
@@ -2145,8 +2231,8 @@ function buildHairCapGeo(isGirl: boolean, headR: number): THREE.BufferGeometry {
  * Skinned Gravity-Draped Girl Back Hair Mantle
  */
 function buildGirlSkinnedHairDrapeGeo(headR: number): THREE.BufferGeometry {
-  const segsU = 46;
-  const segsV = 28;
+  const segsU = 96;
+  const segsV = 44;
   const verts: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -2517,16 +2603,16 @@ function createSneakerRig(
   const foot = new THREE.Group();
   const drop = 0.034;
 
-  // 1) Padded collar & ankle opening
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.024, 18), upperMat);
-  cuff.position.set(0, -0.002, 0);
+  // 1) Low-cut padded collar & ankle opening (reveals crisp sculpted ankle above sneaker!)
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.0195, 0.0225, 0.016, 18), upperMat);
+  cuff.position.set(0, -0.011, 0);
   cuff.castShadow = true;
   foot.add(cuff);
 
   // Accent padded collar lip
-  const collarLip = new THREE.Mesh(new THREE.TorusGeometry(0.0215, 0.0042, 8, 18), accentMat);
+  const collarLip = new THREE.Mesh(new THREE.TorusGeometry(0.0195, 0.0036, 8, 18), accentMat);
   collarLip.rotation.x = Math.PI * 0.5;
-  collarLip.position.set(0, 0.007, 0.002);
+  collarLip.position.set(0, -0.003, 0.002);
   foot.add(collarLip);
 
   // 2) Contoured main shoe quarter & vamp
@@ -2780,7 +2866,8 @@ function createDancerRig3D(role: 'boy' | 'girl', maxAnisotropy: number): DancerR
   const hairStrandMat = new THREE.MeshPhysicalMaterial({
     map: hairColorMap,
     alphaMap: hairAlphaMap,
-    alphaTest: 0.32,
+    transparent: true,
+    alphaTest: 0.10,
     bumpMap: hairBumpMap,
     bumpScale: isGirl ? 0.0054 : 0.0062,
     roughnessMap: hairRoughnessMap,
@@ -2974,10 +3061,10 @@ function createDancerRig3D(role: 'boy' | 'girl', maxAnisotropy: number): DancerR
   buckle.position.set(0, wY - 0.0070, wRzF + 0.0022);
   pelvisGroup.add(buckle);
 
-  // Clean Seamless 5-Bone Jeans with proportional human length (shorter balanced legs & arms)
-  const hipW = isGirl ? 0.0415 : 0.0435;
-  const legL1 = 0.205;
-  const legL2 = 0.195;
+  // Clean Seamless 5-Bone Jeans with proportional human length & bare sculpted ankles
+  const hipW = isGirl ? 0.0375 : 0.0385;
+  const legL1 = 0.160;
+  const legL2 = 0.115;
 
   const bPelvis = new THREE.Bone();
   bPelvis.position.set(0, 0, 0);
@@ -3000,13 +3087,20 @@ function createDancerRig3D(role: 'boy' | 'girl', maxAnisotropy: number): DancerR
   bCalfL.updateMatrixWorld(true);
   bThighR.updateMatrixWorld(true);
   bCalfR.updateMatrixWorld(true);
+  const legSkeleton = new THREE.Skeleton([bPelvis, bThighL, bCalfL, bThighR, bCalfR]);
 
   const jeansGeo = buildCleanSeamlessJeansGeo(hipW, legL1, legL2, isGirl);
   const jeansMesh = new THREE.SkinnedMesh(jeansGeo, jeansMat);
   jeansMesh.castShadow = true;
   jeansMesh.frustumCulled = false;
   root.add(jeansMesh);
-  jeansMesh.bind(new THREE.Skeleton([bPelvis, bThighL, bCalfL, bThighR, bCalfR]));
+  jeansMesh.bind(legSkeleton);
+
+  const bareAnkleMesh = new THREE.SkinnedMesh(buildBareAnkleGeo(hipW, legL1, legL2, isGirl), bodySkinMat);
+  bareAnkleMesh.castShadow = true;
+  bareAnkleMesh.frustumCulled = false;
+  root.add(bareAnkleMesh);
+  bareAnkleMesh.bind(legSkeleton);
 
   const pantsBones = {
     pelvis: bPelvis,
@@ -3403,8 +3497,8 @@ function createDancerRig3D(role: 'boy' | 'girl', maxAnisotropy: number): DancerR
   }
 
   // Sleeved Arms + Anatomical Hands + Sculpted Multi-Part Sneakers
-  const armL1 = 0.175;
-  const armL2 = 0.165;
+  const armL1 = 0.135;
+  const armL2 = 0.125;
   const sleeveMat = isGirl ? girlTopMat : boyOvershirtMat;
 
   const armL = createArmWithSleeveRig(root, armL1, armL2, isGirl, sleeveMat, bodySkinMat);

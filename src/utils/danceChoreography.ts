@@ -636,24 +636,25 @@ function solveKneeIK(hip: Vec3, ankle: Vec3, facingYaw: number, sideSign: number
   const dz = ankle.z - hip.z;
   const distRaw = Math.hypot(dx, dy, dz);
   // Match exact anatomical leg segments (legL1=0.24, legL2=0.23 -> 0.47m) in danceCharacters3D!
-  const L1 = 0.205;
-  const L2 = 0.195;
-  const d = Math.max(0.14, Math.min(L1 + L2 - 0.004, distRaw));
+  const L1 = 0.160;
+  const L2 = 0.115;
+  const d = Math.max(0.10, Math.min(L1 + L2 - 0.004, distRaw));
 
   const ux = dx / (distRaw || 1);
   const uy = dy / (distRaw || 1);
   const uz = dz / (distRaw || 1);
 
   const projDist = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
-  const bendMag = Math.sqrt(Math.max(0, L1 * L1 - projDist * projDist));
+  const calcBend = Math.sqrt(Math.max(0, L1 * L1 - projDist * projDist));
+  const bendMag = Math.max(0.105, calcBend * 1.75);
 
-  // Knees track cleanly forward along facingYaw with only subtle natural alignment (zero bow-leg flare!)
+  // Knees track cleanly forward along facingYaw with prominent natural bending (zero stick-straight stiffness!)
   const fwdX = Math.sin(facingYaw) + sideSign * 0.06 * Math.cos(facingYaw);
   const fwdZ = Math.cos(facingYaw) - sideSign * 0.06 * Math.sin(facingYaw);
   // Orthogonalize bend direction against hip->ankle unit vector
   const dot = fwdX * ux + fwdZ * uz;
   let bx = fwdX - dot * ux;
-  let by = -dot * uy;
+  let by = -dot * uy - 0.52; // Strong forward knee bend bias so knees are visibly protruding and bending forward
   let bz = fwdZ - dot * uz;
   const bLen = Math.hypot(bx, by, bz) || 1;
   bx /= bLen;
@@ -732,8 +733,8 @@ function clampArmRig(
     isGirl: boolean;
   }
 ): { elbow: Vec3; wrist: Vec3 } {
-  const L1 = 0.145;
-  const L2 = 0.135;
+  const L1 = 0.135;
+  const L2 = 0.125;
 
   const outwardFallback: Vec3 = selfBody
     ? rotateY({ x: selfBody.sideSign * 0.64, y: 0.02, z: 0.76 }, selfBody.facingYaw)
@@ -787,6 +788,30 @@ function clampArmRig(
   let safeE = pushPointClearSelf(rawElbow, false);
   let elbow: Vec3 = { ...safeE };
   let safeW = pushPointClearSelf(rawWrist, true);
+
+  if (selfBody) {
+    const chestCenter = selfBody.chest;
+    const invYaw = -selfBody.facingYaw;
+    const localE = rotateY({ x: safeE.x - chestCenter.x, y: safeE.y - chestCenter.y, z: safeE.z - chestCenter.z }, invYaw);
+    if (selfBody.sideSign === -1) {
+      localE.x = Math.min(-0.05, localE.x);
+      localE.z = Math.max(-0.03, localE.z);
+    } else {
+      localE.x = Math.max(0.05, localE.x);
+      localE.z = Math.max(-0.03, localE.z);
+    }
+    safeE = addVec3(chestCenter, rotateY(localE, selfBody.facingYaw));
+
+    const localW = rotateY({ x: safeW.x - chestCenter.x, y: safeW.y - chestCenter.y, z: safeW.z - chestCenter.z }, invYaw);
+    if (selfBody.sideSign === -1) {
+      localW.x = Math.min(-0.04, localW.x);
+      localW.z = Math.max(-0.05, localW.z);
+    } else {
+      localW.x = Math.max(0.04, localW.x);
+      localW.z = Math.max(-0.05, localW.z);
+    }
+    safeW = addVec3(chestCenter, rotateY(localW, selfBody.facingYaw));
+  }
 
   for (let iter = 0; iter < 3; iter++) {
     const midU: Vec3 = {
@@ -1261,9 +1286,9 @@ export function evaluateDanceMovePose(
     lyricalBreathDip * 0.45;
 
   const strideScale = (isGirl ? 0.88 : 1.0) * (isSad ? 0.92 : 1.0);
-  const bar4Raw = ((beatFloat * 0.25) % 1 + 1) % 1;
+  const bar4Raw = ((beatFloat * 0.35) % 1 + 1) % 1;
   const bar4U = mirrorSign < 0 ? (bar4Raw + 0.5) % 1 : bar4Raw;
-  const beat2Raw = ((beatFloat * 0.5) % 1 + 1) % 1;
+  const beat2Raw = ((beatFloat * 0.70) % 1 + 1) % 1;
   const beat2U = mirrorSign < 0 ? (beat2Raw + 0.5) % 1 : beat2Raw;
 
   // Grounded toe-ball pivot helper: keeps front ball of shoe pinned ON road y=0 when heel rises!
@@ -1280,7 +1305,7 @@ export function evaluateDanceMovePose(
 
   // Weighted step-touch: supporting leg stays 100% locked flat on road while free leg steps cleanly & plants!
   const applyStepTouch4Beat = (sx: number, sz: number, liftH: number) => {
-    const clampedLift = Math.min(0.038, liftH * 0.72);
+    const clampedLift = Math.min(0.065, liftH * 1.25);
     if (bar4U < 0.25) {
       const u = bar4U * 4;
       const s = u * u * (3 - 2 * u);
@@ -1343,7 +1368,7 @@ export function evaluateDanceMovePose(
 
   // Weighted tap/step: stance foot stays locked flat; tapping foot touches road on peak/release!
   const applyTapKick2Beat = (lx: number, lz: number, rx: number, rz: number, liftH: number, pitchAmt: number) => {
-    const safeLift = Math.min(0.044, liftH * 0.76);
+    const safeLift = Math.min(0.072, liftH * 1.35);
     if (beat2U < 0.5) {
       const u = beat2U * 2;
       const arc = Math.sin(u * Math.PI);
@@ -1511,8 +1536,8 @@ export function evaluateDanceMovePose(
   // 16 distinct deterministic Asian & Global motifs + complementary Boy vs Girl styling
   const a = move.armId % 8;
   const motif = ((f % 2) * 8 + a) % 16;
-  const elbowLag = isGirl ? 0.28 : 0.14;
-  const wristLag = isGirl ? 0.52 : 0.30;
+  const elbowLag = isSpinningNow ? 0 : (isGirl ? 0.28 : 0.14);
+  const wristLag = isSpinningNow ? 0 : (isGirl ? 0.52 : 0.30);
   const elbowWaveA = justDanceAttackHold(beatW - elbowLag, move.sharpness * 0.85);
   const wristWaveA = justDanceAttackHold(beatW - wristLag, move.sharpness * 0.78);
   const elbowWaveB = justDanceAttackHold(halfBeatW - elbowLag, move.sharpness * 0.85) * mirrorSign;
@@ -1988,22 +2013,6 @@ export function evaluateDanceMovePose(
   // Keep spin arms gracefully framed at natural waist-chest height so turns flow effortlessly
   localWL.y += phraseFlourish * 0.010;
   localWR.y -= phraseFlourish * 0.010;
-  if (isSpinningNow) {
-    localEL.x = Math.min(localEL.x, -0.155);
-    localWL.x = Math.min(localWL.x, -0.220);
-    localEL.y = Math.min(localEL.y, -0.05);
-    localWL.y = Math.min(localWL.y, -0.02);
-    localEL.z = Math.max(localEL.z, 0.10);
-    localWL.z = Math.max(localWL.z, 0.16);
-    localER.x = Math.max(localER.x, 0.155);
-    localWR.x = Math.max(localWR.x, 0.220);
-    localER.y = Math.min(localER.y, -0.05);
-    localWR.y = Math.min(localWR.y, -0.02);
-    localER.z = Math.max(localER.z, 0.10);
-    localWR.z = Math.max(localWR.z, 0.16);
-    fingerPoseL = move.style === 'indian' ? 'mudra' : 'open_flare';
-    fingerPoseR = move.style === 'indian' ? 'lotus' : 'open_flare';
-  }
 
   const rawElbowL = addVec3(shoulderL, rotateY(localEL, chestYaw));
   const rawWristL = addVec3(shoulderL, rotateY(localWL, chestYaw));
@@ -2150,8 +2159,8 @@ function solveArmIKTarget(
   curWrist: Vec3,
   facingYaw = 0
 ): { elbow: Vec3; wrist: Vec3 } {
-  const L1 = 0.145;
-  const L2 = 0.135;
+  const L1 = 0.135;
+  const L2 = 0.125;
   const blendedW: Vec3 = {
     x: curWrist.x + (targetWrist.x - curWrist.x) * blend,
     y: curWrist.y + (targetWrist.y - curWrist.y) * blend,
